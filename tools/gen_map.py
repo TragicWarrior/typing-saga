@@ -33,7 +33,20 @@ TILE = {
     "~": (glyphs.TILE_WATER, 6 | 8),
     "^": (glyphs.TILE_TREE, 5 | 8),
     "o": (glyphs.TILE_ROCK, 7 | 8),
-    ".": (glyphs.TILE_PATH, 1 | 8),
+    # Ink is unused: the specks are multicolor 1 and 2, not a white square.
+    ".": (glyphs.TILE_PATH, 9 | 8),
+}
+
+MARK = {
+    "1": (glyphs.PLATE_1, 7),
+    "2": (glyphs.PLATE_2, 7),
+    "3": (glyphs.PLATE_3, 7),
+    "4": (glyphs.PLATE_4, 7),
+    "5": (glyphs.PLATE_5, 7),
+    "G": (glyphs.ICON_GAME, 3),
+    "X": (glyphs.ICON_GATE, 1),
+    "W": (glyphs.ICON_TUNNEL, 4),
+    "S": (glyphs.ICON_START, 1),
 }
 
 
@@ -180,21 +193,8 @@ def build(path):
             off = (r + 1) * 40 + c
             if ch in TILE:
                 screen[off], color[off] = TILE[ch]
-            elif ch in "123456789":
-                screen[off] = ord(ch)
-                color[off] = 7
-            elif ch == "G":
-                screen[off] = ord("G")
-                color[off] = 3
-            elif ch == "X":
-                screen[off] = ord("X")
-                color[off] = 1
-            elif ch == "W":
-                screen[off] = ord("W")
-                color[off] = 4
-            elif ch == "S":
-                screen[off] = ord("S")
-                color[off] = 1
+            elif ch in MARK:
+                screen[off], color[off] = MARK[ch]
     # Stars are drawn in the three cells to the right of a stop.
     for node in nodes:
         if node["type"] not in (LESSON, GAME, GATE):
@@ -271,15 +271,36 @@ def check(built):
         for d, dest in enumerate(nodes[cur]["n"]):
             if dest == NONE:
                 continue
-            back = (d ^ 1) if d < 2 else (d ^ 1)
-            # up/down are 0/1, left/right are 2/3. XOR 1 swaps each pair.
-            if nodes[dest]["n"][back] != cur:
+            # A bend can leave east and arrive heading south, so the
+            # way back is whichever direction the destination actually
+            # stores, not the compass opposite of the way out.
+            backs = [i for i, nxt in enumerate(nodes[dest]["n"]) if nxt == cur]
+            if not backs:
                 raise SystemExit("one-way link %d -> %d" % (cur, dest))
             if dest not in seen:
                 seen.add(dest)
                 queue.append(dest)
     if len(seen) != len(nodes):
         raise SystemExit("unreached nodes in %s" % built["name"])
+    dirs = set()
+    for node in nodes:
+        for d, dest in enumerate(node["n"]):
+            if dest != NONE:
+                dirs.add(d)
+    if dirs != {0, 1, 2, 3}:
+        raise SystemExit("%s never turns %s" % (built["name"], sorted(dirs)))
+    stars = set()
+    for node in nodes:
+        if node["type"] not in (LESSON, GAME, GATE):
+            continue
+        if node["col"] + 3 >= 40:
+            raise SystemExit("%s stop has no room for stars" % built["name"])
+        for step in (1, 2, 3):
+            stars.add((node["col"] + step, node["row"]))
+    for col, row in built["routes"]:
+        if (col, row) in stars:
+            raise SystemExit(
+                "%s path crosses a star at %d,%d" % (built["name"], col, row))
 
 
 def main():

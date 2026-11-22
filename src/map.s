@@ -220,7 +220,8 @@ overlay:
         bcs @open
         jsr paint_locked
         jmp @adv
-@open:  jsr paint_stars
+@open:  jsr paint_passed
+        jsr paint_stars
 @adv:   inc draw_i
         jmp @next
 @done:  rts
@@ -252,6 +253,29 @@ cell_color:
         adc #>(COLORRAM - SCREEN)
         sta cptr + 1
         rts
+
+; paint_passed: a stop that already has stars turns blue. Open stops
+; keep the plate colour from the map. Locked stops are painted red
+; and never reach here. Start and tunnel have no stars.
+paint_passed:
+        ldy #NODE_TYPE
+        lda (ptr),y
+        cmp #NT_LESSON
+        beq @yes
+        cmp #NT_GAME
+        beq @yes
+        cmp #NT_GATE
+        beq @yes
+        rts
+@yes:   jsr star_ptr
+        ldy #0
+        lda (cptr),y
+        beq @out
+        jsr cell_color
+        ldy #0
+        lda #COL_PASSED
+        sta (cptr),y
+@out:   rts
 
 ; paint_stars: up to three hires stars in the cells to the right.
 ; Start and tunnel have no stars. A count of zero leaves the grass.

@@ -245,6 +245,7 @@ TRAV_SLOT       = 1
 COL_TRAV        = 7
 COL_LOCKED      = 2
 COL_STAR        = 7
+COL_PASSED      = 6
 STAR_CH         = 16
 
 ; Lesson picture title is the 11 cells of "TYPING SAGA".

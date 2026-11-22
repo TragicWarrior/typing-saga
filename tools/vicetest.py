@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import consts
 import gen_map
+import glyphs
 import keys
 
 PORT = int(os.environ.get("VICE_PORT", "6610"))
@@ -593,6 +594,18 @@ def main():
                   mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021),
                   zone_name, mon.peek(lab["map_node"])[0], sx, sy, sh))
         check("shot_map", shot(mon, os.path.join(shots, "06_map.png")))
+        # Code 32 is the space glyph. It has to be blank, not the path tile.
+        blank = bytes(mon.peek(c["FONT"] + 32 * 8, 8))
+        gap = z1["name"].index(" ")
+        name_space = mon.peek(cell_addr(c, 0, name_col + gap))[0]
+        check("map_space", blank == bytes(8) and name_space == 32,
+              "glyph=%s cell=%d" % (list(blank), name_space))
+        dot = z1["rows"][5].index(".")
+        pcode = mon.peek(cell_addr(c, 6, dot))[0]
+        check("path_tile", pcode == glyphs.TILE_PATH and pcode != 32,
+              "code=%d" % pcode)
+        plate = mon.peek(cell_addr(c, lesson["row"], lesson["col"]))[0]
+        check("stop_plate", plate == glyphs.PLATE_1, "code=%d" % plate)
         open_ink = mon.peek(
             c["COLORRAM"] + lesson["row"] * 40 + lesson["col"])[0] & 15
         lock_ink = mon.peek(
@@ -600,7 +613,16 @@ def main():
         check("stop_open", open_ink == 7 and lock_ink == c["COL_LOCKED"],
               "open=%d locked=%d" % (open_ink, lock_ink))
 
-        tap(mon, lab, by_name["cud"])
+        # Start's left edge is the tunnel. Its right edge is lesson 1.
+        # Both cursor directions have to move the traveller.
+        sideways = by_name["clr"]
+        tap(mon, lab, sideways, shift=1)
+        got = wait_node(mon, lab, _tun_i)
+        check("walk_left", got == _tun_i, "node=%s" % got)
+        tap(mon, lab, sideways)
+        got = wait_node(mon, lab, z1["start"])
+        check("walk_right", got == z1["start"], "node=%s" % got)
+        tap(mon, lab, sideways)
         got = wait_node(mon, lab, lesson_i)
         check("walk_lesson", got == lesson_i, "node=%s" % got)
         tap(mon, lab, by_name["return"])
@@ -771,11 +793,15 @@ def main():
         wait_frames(mon, lab, 8)
         star_at = c["SCREEN"] + lesson["row"] * 40 + lesson["col"] + 1
         stars = mon.peek(star_at, 3)
+        passed_ink = mon.peek(
+            c["COLORRAM"] + lesson["row"] * 40 + lesson["col"])[0] & 15
         check("pass_stars",
               mon.peek(lab["prog_passed"])[0] == 1
               and bytes(stars[:2]) == bytes([c["STAR_CH"], c["STAR_CH"]])
-              and stars[2] != c["STAR_CH"],
-              "passed=%d stars=%s" % (mon.peek(lab["prog_passed"])[0], stars))
+              and stars[2] != c["STAR_CH"]
+              and passed_ink == c["COL_PASSED"],
+              "passed=%d stars=%s ink=%d" % (
+                  mon.peek(lab["prog_passed"])[0], stars, passed_ink))
 
         tx = tunnel["col"] * 8 + 4
         ty = tunnel["row"] * 8 + 4

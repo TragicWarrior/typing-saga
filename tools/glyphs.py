@@ -35,7 +35,21 @@ TILE_GRASS = 28
 TILE_WATER = 29
 TILE_TREE = 30
 TILE_ROCK = 31
-TILE_PATH = 32
+# Screen code 32 is the space character. The path used to live there,
+# so a space on the map drew as a filled tile. 127 is unused by ASCII.
+TILE_PATH = 127
+# Plates sit where the reversed key-border tiles would have been.
+# Those inverses are never drawn. A plate is hires: ring and mark in
+# the ink, hole in the background, so it stays readable on every palette.
+PLATE_1 = 147
+PLATE_2 = 148
+PLATE_3 = 149
+PLATE_4 = 150
+PLATE_5 = 151
+ICON_GAME = 152
+ICON_GATE = 153
+ICON_TUNNEL = 154
+ICON_START = 155
 
 
 def _hires(rows):
@@ -193,6 +207,29 @@ _SPECIAL = {
 }
 
 
+def _in_ring(rows5):
+    """8x8 ring with a 5x7 glyph inside. Both are ink."""
+    ring = [
+        "01111110",
+        "10000001",
+        "10000001",
+        "10000001",
+        "10000001",
+        "10000001",
+        "10000001",
+        "01111110",
+    ]
+    canvas = [list(row) for row in ring]
+    body = list(rows5)[:7]
+    while len(body) < 7:
+        body.append("00000")
+    for y, row in enumerate(body):
+        for x, bit in enumerate(row[:5]):
+            if bit == "1" and y + 1 < 8:
+                canvas[y + 1][x + 2] = "1"
+    return ["".join(row) for row in canvas]
+
+
 def font_bytes():
     """256 glyphs, 8 bytes each."""
     data = bytearray(256 * 8)
@@ -215,7 +252,8 @@ def font_bytes():
         TILE_WATER: _mc(["3333", "1111", "3333", "3333", "1111", "3333", "3333", "3111"]),
         TILE_TREE: _mc(["0330", "3333", "3333", "0330", "1111", "0110", "0110", "0110"]),
         TILE_ROCK: _mc(["0330", "3113", "3333", "3313", "3333", "1333", "3113", "0330"]),
-        TILE_PATH: _mc(["3333", "3333", "3113", "3333", "3333", "3313", "3333", "3333"]),
+        # Mostly background, with a few highlight and shadow specks.
+        TILE_PATH: _mc(["0000", "0100", "0002", "0000", "0020", "0000", "0001", "2000"]),
     }
     for code, rows in tiles.items():
         data[code * 8:code * 8 + 8] = bytes(rows)
@@ -224,6 +262,32 @@ def font_bytes():
         base = code * 8
         data[base + 128 * 8:base + 129 * 8] = bytes(
             b ^ 0xFF for b in data[base:base + 8])
+    letters = _set()
+    plates = {
+        PLATE_1: _in_ring(letters["1"]),
+        PLATE_2: _in_ring(letters["2"]),
+        PLATE_3: _in_ring(letters["3"]),
+        PLATE_4: _in_ring(letters["4"]),
+        PLATE_5: _in_ring(letters["5"]),
+        ICON_GAME: [
+            "00111100", "01111110", "11011011", "11100111",
+            "11100111", "11011011", "01111110", "00111100",
+        ],
+        ICON_GATE: [
+            "01100000", "01111100", "01111110", "01111100",
+            "01100000", "01100000", "01100000", "01111110",
+        ],
+        ICON_TUNNEL: [
+            "01111110", "11000011", "10000001", "10000001",
+            "10011001", "10111101", "11111111", "01111110",
+        ],
+        ICON_START: [
+            "00011000", "00100100", "01000010", "10000001",
+            "10000001", "01000010", "00100100", "00011000",
+        ],
+    }
+    for code, rows in plates.items():
+        data[code * 8:code * 8 + 8] = bytes(_hires(rows))
     return data
 
 
