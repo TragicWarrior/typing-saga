@@ -263,8 +263,9 @@ node_open:
 @yes:   sec
         rts
 
-; overlay: locked stops turn black. Passed stops with stars turn blue.
-; Only colour RAM changes, so the charset does not depend on progress.
+; overlay: locked stops turn to COL_LOCKED. Passed stops with stars
+; turn blue. The gate keeps the colour baked into the picture; the
+; status bar says whether the test is open. Only colour RAM changes.
 overlay:
         lda MAP_BASE + 4
         sta walk_dest
@@ -284,21 +285,26 @@ overlay:
         jmp @next
 @done:  rts
 
-; paint_locked: the whole panel, black with the multicolor bit.
+; paint_locked: the panel, in COL_LOCKED. A gate is left alone so the
+; fort or tower keeps its own stone. The status bar carries the lock.
 paint_locked:
+        ldy #NODE_TYPE
+        lda (ptr),y
+        cmp #NT_GATE
+        beq @out
         lda #COL_LOCKED
         jmp paint_block
+@out:   rts
 
-; paint_passed: a stop that already has stars turns blue. Open stops
-; keep the colour baked into the map. Locked stops never reach here.
+; paint_passed: a lesson or the game that already has stars turns blue.
+; Open stops keep the colour baked into the map. The gate never does,
+; locked or passed. Locked stops never reach here.
 paint_passed:
         ldy #NODE_TYPE
         lda (ptr),y
         cmp #NT_LESSON
         beq @yes
         cmp #NT_GAME
-        beq @yes
-        cmp #NT_GATE
         beq @yes
         rts
 @yes:   jsr star_ptr
@@ -310,8 +316,8 @@ paint_passed:
 @out:   rts
 
 ; paint_block: A is the colour, including the multicolor bit.
-; A stop is one metatile, so four cells. A gate is a 2x2 metatile
-; landmark, so the whole 4x4 block is recoloured.
+; A stop is one metatile, so four cells. The gate never comes here.
+; Its fort or tower keeps the colour baked into the picture.
 ; walk_base, walk_mark, walk_step, and walk_len are scratch. The
 ; overlay runs only while no walk is in progress. draw_i stays put.
 paint_block:
@@ -324,13 +330,7 @@ paint_block:
         sta walk_mark
         lda #2
         sta walk_len
-        ldy #NODE_TYPE
-        lda (ptr),y
-        cmp #NT_GATE
-        bne @span
-        lda #4
-        sta walk_len
-@span:  lda #0
+        lda #0
         sta walk_step
 @dy:    lda #0
         sta walk_goal
@@ -853,7 +853,7 @@ route_cell:
 ; map_status: row 24 names the stop under the traveller.
 ; An open lesson shows its stars and RETURN = PLAY. A locked lesson
 ; shows the same lesson line without that prompt, so the bar and the
-; black panel both say the stop is closed. Columns 0 and 39 stay the frame.
+; panel both say the stop is closed. Columns 0 and 39 stay the frame.
 map_status:
         jsr bar_clear
         ldx map_node
@@ -886,12 +886,27 @@ map_status:
         jmp bar_put
 @gate:  cmp #NT_GATE
         bne @les
+        ; Open says TEST plus RETURN = PLAY. Locked says TEST alone.
+        jsr node_open
+        lda #0
+        bcc @gshut
+        lda #1
+@gshut: sta bar_open
         lda #2
         sta draw_col
         lda #<st_test
         ldx #>st_test
         ldy #4
+        jsr bar_put
+        lda bar_open
+        beq @gout
+        lda #6
+        sta draw_col
+        lda #<st_play
+        ldx #>st_play
+        ldy #16
         jmp bar_put
+@gout:  rts
 @les:   jmp bar_lesson
 
 ; bar_put: A/X point at the string, Y is the length. draw_col is set.

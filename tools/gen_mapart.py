@@ -238,26 +238,123 @@ def pine():
     ])
 
 
-def rock():
-    """A low boulder. Ridge maps use this for T."""
-    return from_rows([
-        "........",
-        "........",
-        "........",
-        "...kkk..",
-        "..kwcck.",
-        ".kccccck",
-        "kckcccck",
-        "kcccccck",
-        "kcccccck",
-        ".kcccck.",
-        "..kkkk..",
-        "........",
-        "........",
-        "........",
-        "........",
-        "........",
-    ])
+def _art(text, width, height):
+    """Rows of an MC picture. Every row is the same width."""
+    rows = [r for r in text.split("\n") if r != ""]
+    if len(rows) != height:
+        raise SystemExit("art height %d" % len(rows))
+    out = []
+    for r in rows:
+        if len(r) != width:
+            raise SystemExit("art width %d in %s" % (len(r), r))
+        out.append(list(r))
+    return out
+
+
+def _groups(grid, ch):
+    """4-connected groups of one layout letter."""
+    seen = set()
+    groups = []
+    for gy in range(GRID_H):
+        for gx in range(GRID_W):
+            if grid[gy][gx] != ch or (gx, gy) in seen:
+                continue
+            stack = [(gx, gy)]
+            seen.add((gx, gy))
+            cells = []
+            while stack:
+                x, y = stack.pop()
+                cells.append((x, y))
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = x + dx, y + dy
+                    if (0 <= nx < GRID_W and 0 <= ny < GRID_H
+                            and grid[ny][nx] == ch and (nx, ny) not in seen):
+                        seen.add((nx, ny))
+                        stack.append((nx, ny))
+            groups.append(cells)
+    return groups
+
+
+# One drawing per group shape, so a repeated boulder shares glyphs.
+# Body c, outline k, upper-left highlight w, detached shade under it.
+_BOULDER = {
+    ((0, 0),): _art("""
+...kk...
+..kwck..
+.kcccck.
+kcccccck
+kcccccck
+kckcccck
+kcccccck
+kcccccck
+kcccccck
+.kcccck.
+..kkkk..
+........
+..k..k..
+.kkkkkk.
+........
+........
+""", 8, 16),
+    ((0, 0), (1, 0)): _art("""
+................
+......kkkk......
+....kwccccck....
+...kccccccccccck
+..kccccccccccck.
+.kccccccccccccck
+kcccccccccccccck
+kccwccccccccccck
+kccccckcccccccck
+kcccccccccccccck
+.kccccccccccccck
+..kccccccccccck.
+....kkkkkkkkkk..
+................
+....kkk..kkk....
+...kkkkkkkkkk...
+""", 16, 16),
+    ((0, 0), (1, 0), (2, 0)): _art("""
+........................
+........kkkkkkkk........
+.....kwccccccccccck.....
+....kcccccccccccccccck..
+...kccccccccccccccccccck
+..kcccccccccccccccccccck
+.kccccccccccccccccccccck
+kccwccccccccccccccccccck
+kccccccccckcccccccccccck
+kcccccccccccccccccccccck
+.kccccccccccccccccccccck
+..kcccccccccccccccccccck
+...kccccccccccccccccccck
+.....kkkkkkkkkkkkkkk....
+........................
+......kkk........kkk....
+""", 24, 16),
+}
+
+
+def boulder_tiles(cells):
+    """Rounded boulder for a 1-, 2-, or 3-metatile group of T.
+
+    The picture is split back across the group's own cells, so an
+    L would not paint the neighbours. Identical shapes share glyphs.
+    """
+    if len(cells) > 3:
+        raise SystemExit("boulder is %d metatiles" % len(cells))
+    minx = min(p[0] for p in cells)
+    miny = min(p[1] for p in cells)
+    shape = tuple(sorted((x - minx, y - miny) for x, y in cells))
+    art = _BOULDER.get(shape)
+    if art is None:
+        raise SystemExit("no boulder for shape %s" % (shape,))
+    tiles = {}
+    for (gx, gy) in cells:
+        ox = (gx - minx) * MT_W
+        oy = (gy - miny) * MT_H
+        tiles[(gx, gy)] = [art[oy + y][ox:ox + MT_W] for y in range(MT_H)]
+    return tiles
 
 
 def flowers():
@@ -410,24 +507,46 @@ def peak():
 
 
 def tower():
-    """2x2 watchtower: one shaft, crenellations, a dark door."""
-    px = [["."] * 16 for _ in range(32)]
-    for y in range(8, 30):
-        for x in range(5, 11):
-            px[y][x] = "c"
-    for x in (5, 6, 9, 10):
-        for y in range(4, 8):
-            px[y][x] = "c"
-    for y in range(23, 30):
-        px[y][7] = "k"
-        px[y][8] = "k"
-    for y in (12, 16, 20):
-        px[y][7] = "k"
-        px[y][8] = "k"
-    for y in range(8, 30):
-        if px[y][5] == "c":
-            px[y][5] = "w"
-    return _split4(_outline_block(px))
+    """2x2 stone gatehouse, the same block as the meadow fort.
+
+    Crenellations, a window, and a door down to the footing.
+    Ridge maps use this for X. Repeated courses share glyphs.
+    """
+    px = _art("""
+kk..kk..kk..kk..
+kk..kk..kk..kk..
+kkkkkkkkkkkkkkkk
+kwccccccccccccck
+kwccccccccccccck
+kwccccwwwwccccck
+kwcccckkkkccccck
+kwcccckkkkccccck
+kwcccckkkkccccck
+kwcccckkkkccccck
+kwccccccccccccck
+kwkkkkkkkkkkkkck
+kwccccccccccccck
+kwccccccccccccck
+kwccccccccccccck
+kwccccccccccccck
+kwkkkkkkkkkkkkck
+kwccccccccccccck
+kwccccccccccccck
+kwccccwwwwccccck
+kwcccckkkkccccck
+kwcccckkkkccccck
+kwcccckkkkccccck
+kwcccckkkkccccck
+kwcccckkkkccccck
+kwcccckkkkccccck
+kwcccckkkkccccck
+kwcccckkkkccccck
+kwcccckkkkccccck
+kwcccckkkkccccck
+kkkkkkkkkkkkkkkk
+kkkkkkkkkkkkkkkk
+""", 16, 32)
+    return _split4(px)
 
 
 def cave():
@@ -452,11 +571,9 @@ def cave():
     ])
 
 
-def water_tiles(mask):
-    """Pond metatiles from a set of (gx, gy). Rounded shore, wave dashes."""
+def _pond(mask):
+    """One ellipse over these cells. Rounded shore, wave dashes."""
     tiles = {}
-    w = GRID_W * MT_W
-    h = GRID_H * MT_H
     inside = set()
     for (gx, gy) in mask:
         for y in range(MT_H):
@@ -500,6 +617,111 @@ def water_tiles(mask):
                     if all((X + dx, Y) in body for dx in (-1, 2)):
                         mt[y][x] = "w"
         tiles[(gx, gy)] = mt
+    return tiles
+
+
+def _stream(cells, mask):
+    """A two-pixel channel. Banks are the outline. A side that touches
+    more water stays open so the tiles join.
+    """
+    tiles = {}
+    for (gx, gy) in cells:
+        up = (gx, gy - 1) in mask
+        down = (gx, gy + 1) in mask
+        left = (gx - 1, gy) in mask
+        right = (gx + 1, gy) in mask
+        mt = blank()
+        # Vertical run. A spring (no water above) starts a few rows down.
+        if up or down or not (left or right):
+            y0 = 0 if up else 4
+            y1 = MT_H if down else 12
+            for y in range(y0, y1):
+                mt[y][2] = "c"
+                mt[y][3] = "c"
+                mt[y][4] = "c"
+        if not up:
+            for y in range(2, 6):
+                for x in range(2, 6):
+                    mt[y][x] = "c"
+        if left or right:
+            x0 = 0 if left else 3
+            x1 = MT_W if right else 5
+            for y in range(6, 10):
+                for x in range(x0, x1):
+                    mt[y][x] = "c"
+        # Same glint on every straight piece, so those tiles share glyphs.
+        if up and down and mt[8][3] == "c":
+            mt[8][3] = "w"
+        tiles[(gx, gy)] = outline(mt)
+    return tiles
+
+
+def _join_mouths(tiles, stream, fat):
+    """Open the pond shore where a stream runs into it."""
+    for (gx, gy) in stream:
+        src = tiles[(gx, gy)]
+        for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+            nxt = (gx + dx, gy + dy)
+            if nxt not in fat:
+                continue
+            dst = tiles[nxt]
+            if dy == 1:
+                # Dig through the shore. The ellipse starts below the
+                # tile edge, so a one-row mouth would leave a gap.
+                for x in range(MT_W):
+                    if src[MT_H - 1][x] != "c":
+                        continue
+                    for y in range(MT_H):
+                        if dst[y][x] == "c":
+                            break
+                        dst[y][x] = "c"
+            elif dy == -1:
+                for x in range(MT_W):
+                    if src[0][x] == "c":
+                        dst[MT_H - 1][x] = "c"
+                        if dst[MT_H - 2][x] == "k":
+                            dst[MT_H - 2][x] = "c"
+            elif dx == 1:
+                for y in range(MT_H):
+                    if src[y][MT_W - 1] == "c":
+                        dst[y][0] = "c"
+                        if dst[y][1] == "k":
+                            dst[y][1] = "c"
+            else:
+                for y in range(MT_H):
+                    if src[y][0] == "c":
+                        dst[y][MT_W - 1] = "c"
+                        if dst[y][MT_W - 2] == "k":
+                            dst[y][MT_W - 2] = "c"
+
+
+def water_tiles(mask):
+    """Fat water (any cell of a 2x2 pond) keeps the ellipse.
+
+    A thinner run is a stream. Folding the stream into the ellipse
+    would stretch the lake into a sausage.
+    """
+    if not mask:
+        return {}
+    fat = set()
+    for (gx, gy) in mask:
+        for ox, oy in ((0, 0), (-1, 0), (0, -1), (-1, -1)):
+            block = (
+                (gx + ox, gy + oy),
+                (gx + ox + 1, gy + oy),
+                (gx + ox, gy + oy + 1),
+                (gx + ox + 1, gy + oy + 1),
+            )
+            if all(c in mask for c in block):
+                fat.add((gx, gy))
+                break
+    if not fat:
+        return _pond(mask)
+    tiles = _pond(fat)
+    stream = set(mask) - fat
+    if stream:
+        tiles.update(_stream(stream, mask))
+        _join_mouths(tiles, stream, fat)
     return tiles
 
 
@@ -556,7 +778,7 @@ def build(layout, colours, style):
     """Return (pixels 160x200 of symbols, cell colours 40x25).
 
     style meadow uses bush, tree, hill, and fort.
-    style ridge uses pine, rock, peak, and tower for the same letters.
+    style ridge uses pine, boulder groups, peak, and tower for the same letters.
     Panels are baked in their open colours. Progress only rewrites colour RAM.
     """
     W, H = 160, 200
@@ -566,9 +788,12 @@ def build(layout, colours, style):
     grid = [list(r) for r in layout]
     if len(grid) != GRID_H or any(len(r) != GRID_W for r in grid):
         raise SystemExit("layout is not %dx%d" % (GRID_W, GRID_H))
+    rocks = {}
     if style == "ridge":
-        small = {"B": pine, "T": rock, "F": flowers}
+        small = {"B": pine, "F": flowers}
         big = {"H": peak(), "X": tower()}
+        for group in _groups(grid, "T"):
+            rocks.update(boulder_tiles(group))
     elif style == "meadow":
         small = {"B": bush, "T": tree, "F": flowers}
         big = {"H": big_hill(), "X": fort()}
@@ -604,6 +829,8 @@ def build(layout, colours, style):
                 stamp(gx, gy, blank(), ground)
             elif ch == ",":
                 stamp(gx, gy, tuft(gx * 31 + gy), _need(colours, "tuft"))
+            elif ch == "T" and style == "ridge":
+                stamp(gx, gy, rocks[(gx, gy)], _need(colours, "tree"))
             elif ch in small:
                 key = {"B": "bush", "T": "tree", "F": "flowers"}[ch]
                 stamp(gx, gy, small[ch](), _need(colours, key))

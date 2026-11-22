@@ -1,5 +1,7 @@
 # Top Ridge. Own layout. $D021 is light grey so the black outlines read.
-# Pines are B, boulders are T, the snowy peak is H, the gate is a tower (X).
+# Pines are B, boulders are T (groups of 1, 2, or 3), peaks are H.
+# The gate is a tower (X). A one-cell stream on the right runs into the lake.
+# Road, stops, and the gate stay on the same cells as the first ridge.
 name TOP RIDGE
 d021 15
 d022 0
@@ -20,14 +22,14 @@ col start 2
 col game 4
 col passed 6
 layout
-TT.BBB..BB.....HH..
-..U==S===1.....HH..
-BB.......=..BBB....
-T........=......TT.
-.........2====G.WWW
-..............=.WWW
-.BB...........=.WWW
-.HH.....4=====3....
-THH.....=......TT..
-...XX===5........B.
-...XX..............
+BBTTTBB.BB.HHBBHHBB
+..U==S===1.HHBBHHBW
+BBB.B.TT.=BB.BB.BBW
+B.BB.B...=..B..TTTW
+BBB.BB...2====G.WWW
+BBBB.BB.BB.BB.=.WWW
+BBB.BB.BB.BBBB=.WWW
+.HH.BB..4=====3.BBB
+THH.BB.B=BB.BB..TTT
+BBBXX===5BB.BB.BBBB
+BBBXXBBBT.BB.BBBBBB
