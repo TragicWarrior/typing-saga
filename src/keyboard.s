@@ -141,8 +141,10 @@ edges_and_paint:
 @set:   sta idown
         lda screen_id
         cmp #SCR_TYPE
+        beq @paint
+        cmp #SCR_LESSON
         bne @skip               ; the keyboard picture is not on this screen
-        jsr paint_one
+@paint: jsr paint_one
 @skip:  ldx index
         inx
         cpx #64

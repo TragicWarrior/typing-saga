@@ -28,8 +28,11 @@ $(GEN):
 $(GEN)/font.bin: tools/gen_font.py tools/glyphs.py | $(GEN)
 	$(PYTHON) tools/gen_font.py
 
-$(GEN)/sprite.bin: tools/gen_sprite.py | $(GEN)
+$(GEN)/sprite.bin $(GEN)/traveller.bin &: tools/gen_sprite.py | $(GEN)
 	$(PYTHON) tools/gen_sprite.py
+
+$(GEN)/zone1.bin $(GEN)/zone2.bin &: tools/gen_map.py tools/glyphs.py maps/zone1.txt maps/zone2.txt | $(GEN)
+	$(PYTHON) tools/gen_map.py
 
 $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc &: tools/gen_screen.py tools/keys.py tools/glyphs.py tools/consts.py $(SRC)/constants.inc | $(GEN)
 	$(PYTHON) tools/gen_screen.py
@@ -37,8 +40,26 @@ $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc &: tools/gen_screen.py tools/
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/sprite.bin $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc | $(BUILD)
+$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/map.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/sprite.bin $(GEN)/traveller.bin $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc | $(BUILD)
 	$(CA65) --cpu 6502 -g -I $(SRC) -o $@ $(SRC)/main.s
+
+$(BUILD)/zone1.o: $(SRC)/zone.s $(SRC)/constants.inc $(GEN)/zone1.bin map.cfg | $(BUILD)
+	$(CA65) --cpu 6502 -g -I $(SRC) -D ZONE=1 -o $@ $(SRC)/zone.s
+
+$(BUILD)/zone2.o: $(SRC)/zone.s $(SRC)/constants.inc $(GEN)/zone2.bin map.cfg | $(BUILD)
+	$(CA65) --cpu 6502 -g -I $(SRC) -D ZONE=2 -o $@ $(SRC)/zone.s
+
+$(BUILD)/zone1.prg: $(BUILD)/zone1.o map.cfg
+	$(LD65) -C map.cfg -o $@ $<
+
+$(BUILD)/zone2.prg: $(BUILD)/zone2.o map.cfg
+	$(LD65) -C map.cfg -o $@ $<
+
+$(BUILD)/zone1.exo: $(BUILD)/zone1.prg
+	$(EXOMIZER) mem -q $< -o $@
+
+$(BUILD)/zone2.exo: $(BUILD)/zone2.prg
+	$(EXOMIZER) mem -q $< -o $@
 
 $(BUILD)/main.prg: $(BUILD)/main.o main.cfg
 	$(LD65) -C main.cfg -o $@ -m $(BUILD)/main.map -Ln $(BUILD)/main.lbl $<
@@ -67,11 +88,13 @@ $(BUILD)/boot.o: $(SRC)/boot.s $(SRC)/constants.inc $(BUILD)/loader.bin | $(BUIL
 $(BUILD)/boot.prg: $(BUILD)/boot.o boot.cfg
 	$(LD65) -C boot.cfg -o $@ -m $(BUILD)/boot.map -Ln $(BUILD)/boot.lbl $<
 
-$(BUILD)/typingsaga.d64: $(BUILD)/boot.prg $(BUILD)/main.exo
+$(BUILD)/typingsaga.d64: $(BUILD)/boot.prg $(BUILD)/main.exo $(BUILD)/zone1.exo $(BUILD)/zone2.exo
 	rm -f $@
 	$(C1541) -format "typing saga,ts" d64 $@ \
 	  -write $(BUILD)/boot.prg "typing saga" \
-	  -write $(BUILD)/main.exo "main" >/dev/null
+	  -write $(BUILD)/main.exo "main" \
+	  -write $(BUILD)/zone1.exo "zone1" \
+	  -write $(BUILD)/zone2.exo "zone2" >/dev/null
 
 run: $(BUILD)/typingsaga.d64
 	./play.sh

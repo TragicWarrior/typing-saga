@@ -124,7 +124,63 @@ draw_items:
 @draw:  jsr draw_text
         inc draw_i
         jmp @next
-@done:  rts
+@done:  lda screen_id
+        cmp #SCR_SETTINGS
+        bne @out
+        jmp mark_layout
+@out:   rts
+
+; mark_layout: a check beside the saved layout. The highlight bar is
+; the row you are about to pick, and it can sit on the other row.
+mark_layout:
+        lda #MENU_ITEM0_ROW
+        ldx layout_mode
+        bne @c64
+        jsr mark_on
+        lda #MENU_ITEM1_ROW
+        jmp mark_off
+@c64:   jsr mark_off
+        lda #MENU_ITEM1_ROW
+        jmp mark_on
+
+; mark_on / mark_off: A is the row. The mark is not reversed.
+mark_on:
+        jsr mark_ptr
+        lda #CHECK_CH
+        ldy #0
+        sta (cptr),y
+        lda #COL_MARK
+        jmp mark_ink
+
+mark_off:
+        jsr mark_ptr
+        lda #$20
+        ldy #0
+        sta (cptr),y
+        lda #COL_MENU
+        jmp mark_ink
+
+mark_ink:
+        pha
+        lda cptr + 1
+        clc
+        adc #>(COLORRAM - SCREEN)
+        sta cptr + 1
+        pla
+        ldy #0
+        sta (cptr),y
+        rts
+
+; mark_ptr: cptr points at the marker cell of the row in A.
+mark_ptr:
+        jsr row_addr
+        lda cptr
+        clc
+        adc #MARK_COL
+        sta cptr
+        bcc @nc
+        inc cptr + 1
+@nc:    rts
 
 ; flush_queue: drop events that belonged to the screen we just left.
 flush_queue:
@@ -135,6 +191,8 @@ flush_queue:
         rts
 
 show_title:
+        jsr trav_off
+        jsr plain_palette
         jsr clear_display
         lda #<ui_title
         sta ptr
@@ -171,6 +229,8 @@ show_title:
         jmp flush_queue
 
 show_menu:
+        jsr trav_off
+        jsr plain_palette
         jsr clear_display
         lda #<ui_title
         sta ptr
@@ -217,6 +277,8 @@ show_menu:
         jmp flush_queue
 
 show_settings:
+        jsr trav_off
+        jsr plain_palette
         jsr clear_display
         lda #<ui_set_name
         sta ptr
@@ -278,8 +340,13 @@ show_type:
         jmp flush_queue
 
 ; nav_event: A is an event and the current screen is not the typer.
+; The map has its own handler. Menus use the list below.
 nav_event:
-        cmp #EV_UP
+        ldx screen_id
+        cpx #SCR_MAP
+        bne @nav
+        jmp map_event
+@nav:   cmp #EV_UP
         bne @nd
         jmp nav_up
 @nd:    cmp #EV_DOWN
@@ -326,8 +393,9 @@ nav_down:
 nav_ok:
         lda screen_id
         cmp #SCR_TITLE
-        bne activate
-        jmp show_menu
+        beq @menu
+        jmp activate
+@menu:  jmp show_menu
 
 nav_click:
         lda screen_id
@@ -386,8 +454,18 @@ nav_back:
         bne @set
         jmp show_title
 @set:   cmp #SCR_SETTINGS
-        bne @out
+        bne @map
         jmp show_menu
+@map:   cmp #SCR_MAP
+        bne @away
+        jmp leave_map
+@away:  cmp #SCR_TUNNEL
+        beq @stay
+        cmp #SCR_GAME
+        beq @stay
+        cmp #SCR_GATE
+        bne @out
+@stay:  jmp show_map
 @out:   rts
 
 ; activate: Return, or a click that landed on the highlight.
@@ -397,12 +475,16 @@ activate:
         bne @set
         lda menu_sel
         bne @settings
-        jmp show_type
+        jmp enter_map
 @settings:
         jmp show_settings
 @set:   cmp #SCR_SETTINGS
-        bne @out
+        bne @tun
         lda menu_sel
         sta layout_mode
+        sta prog_layout
         jmp draw_items
+@tun:   cmp #SCR_TUNNEL
+        bne @out
+        jmp tunnel_go
 @out:   rts

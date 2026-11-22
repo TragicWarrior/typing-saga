@@ -37,7 +37,13 @@ IRQ_RTI = $EA81
 MSG_AT  = $0400 + MSG_ROW * 40 + MSG_COL
 BAR_AT  = $0400 + BAR_ROW * 40 + BAR_COL
 
+; The jump at $C003 is LOAD_MODULE. MAIN calls it. The target can
+; move; the slot at the start of the loader does not.
 loader:
+        jmp loader_body
+        jmp load_module
+
+loader_body:
         sei
         cld
         ldx #$ff
@@ -224,14 +230,18 @@ bar_irq:
 ; Names are PETSCII, which matches the bytes c1541 writes for an
 ; uppercase disk name. One row per module.
 mod_len:
-        .byte 4
+        .byte 4, 5, 5
 mod_lo:
-        .byte <name_main
+        .byte <name_main, <name_zone1, <name_zone2
 mod_hi:
-        .byte >name_main
+        .byte >name_main, >name_zone1, >name_zone2
 
 name_main:
         .byte "MAIN"
+name_zone1:
+        .byte "ZONE1"
+name_zone2:
+        .byte "ZONE2"
 
 name_len:
         .byte 0

@@ -75,7 +75,8 @@ delta_x:
         sta mouse_x + 1
         jmp clamp_x
 
-; delta_y: A is a raw pot byte. Positive Y is down the screen.
+; delta_y: A is a raw pot byte. A positive POTY step means the
+; 1351 moved up, so the step is negated before it touches mouse_y.
 delta_y:
         pha
         lda pot_y
@@ -83,6 +84,10 @@ delta_y:
         pla
         jsr pot_delta
         sta pot_y
+        lda #0
+        sec
+        sbc iface
+        sta iface
         lda mouse_y
         clc
         adc iface
@@ -148,8 +153,9 @@ clamp_x:
 ; read_buttons: $DC00 is $FF, so a low column is the mouse, not a key.
 ; Those bits are masked out of the following matrix scan. Left button
 ; is port-1 fire (bit 4). Right button is port-1 up (bit 0). A press
-; edge of the left button queues EV_CLICK. Absolute debug mode takes
-; the button from dbg_mbtn and does not mask the keyboard.
+; edge of the left button queues EV_CLICK. A press edge of the right
+; button queues EV_BACK. Absolute debug mode takes the button from
+; dbg_mbtn and does not mask the keyboard.
 read_buttons:
         lda #$ff
         sta $dc00
@@ -179,11 +185,19 @@ read_buttons:
         sta mouse_hold
 @edge:  lda iface
         and #(1 << 0)           ; 1, left
-        beq @store
+        beq @right
         lda mbtn
         and #(1 << 0)
-        bne @store
+        bne @right
         lda #EV_CLICK
+        jsr queue_ev
+@right: lda iface
+        and #(1 << 1)           ; 2, right
+        beq @store
+        lda mbtn
+        and #(1 << 1)
+        bne @store
+        lda #EV_BACK
         jsr queue_ev
 @store: lda iface
         sta mbtn
@@ -246,6 +260,7 @@ cell_from_mouse:
 
 ; place_sprite: hotspot is the tip, at the text-screen origin plus
 ; the NTSC border offset.
+; Bit 1 of $D010 belongs to the traveller. Only bit 0 changes here.
 place_sprite:
         lda mouse_x
         clc
@@ -254,9 +269,11 @@ place_sprite:
         lda mouse_x + 1
         adc #0
         beq @nox
-        lda #(1 << 0)           ; 1, sprite 0 X bit 8
+        lda $d010
+        ora #(1 << 0)           ; 1, sprite 0 X bit 8
         bne @stx
-@nox:   lda #0
+@nox:   lda $d010
+        and #$fe                ; clear (1 << 0), sprite 0 X bit 8
 @stx:   sta $d010
         lda mouse_y
         clc
@@ -280,6 +297,26 @@ copy_sprite:
         iny
         cpy #64
         bne @b
+        jmp copy_trav
+
+; copy_trav: both walk frames, 128 bytes, into the two slots after
+; the pointer. The map turns sprite 1 on later.
+copy_trav:
+        lda #<traveller_bin
+        sta ptr
+        lda #>traveller_bin
+        sta ptr + 1
+        lda #<TRAV_DATA
+        sta cptr
+        lda #>TRAV_DATA
+        sta cptr + 1
+        ldx #128
+        ldy #0
+@b:     lda (ptr),y
+        sta (cptr),y
+        iny
+        dex
+        bne @b
         rts
 
 init_pointer:
@@ -300,6 +337,10 @@ init_pointer:
         sta $d027
         lda #SPRITE_SLOT
         sta SCREEN + $03F8
-        lda #(1 << 0)           ; 1, enable sprite 0
+        lda #TRAV_SLOT
+        sta SCREEN + $03F9
+        lda #COL_TRAV
+        sta $d028
+        lda #(1 << 0)           ; 1, enable sprite 0. Sprite 1 stays off.
         sta $d015
         jmp place_sprite

@@ -14,9 +14,12 @@
 ;                is after KERNAL LOAD has finished with $AE.
 ;   $0400-$04FF  main BSS (the load screen used this, then main owns it)
 ;   $0801-       MAIN, unpacked in place. Code, font image, screen image.
-;   $8000-$83FF  free RAM in the VIC bank
-;   $8400-$87E7  screen (1000 bytes)
+;   $6000-$77FF  zone map unpacked by load_module (screen, colour, graph)
+;   $8000-$83FF  sprite images in the VIC bank
 ;   $8000-$803F  sprite 0, the mouse pointer (64-byte slot)
+;   $8040-$807F  traveller walk frame 0 (sprite 1, pointer slot 1)
+;   $8080-$80BF  traveller walk frame 1 (sprite 1, pointer slot 2)
+;   $8400-$87E7  screen (1000 bytes)
 ;   $87F8-$87FF  sprite pointers. Sprite 0's pointer is $87F8.
 ;   $8800-$8FFF  our 256-glyph font (2 KB)
 ;   $9000-$9FFF  VIC character ROM (CPU RAM if BASIC is out; not for the VIC)
@@ -132,6 +135,11 @@ SCR_TITLE       = 0
 SCR_MENU        = 1
 SCR_SETTINGS    = 2
 SCR_TYPE        = 3
+SCR_LESSON      = 4
+SCR_GAME        = 5
+SCR_GATE        = 6
+SCR_TUNNEL      = 7
+SCR_MAP         = 8
 
 ; 1351 in control port 1. Bits 7-6 of $DC00 select the SID pot mux:
 ; 01 is port 1, 10 is port 2. $7F keeps bits 5-0 high (no extra row)
@@ -158,6 +166,9 @@ MOUSE_YMAX      = 199
 COL_POINTER     = 1
 COL_MENU        = 1
 COL_MENU_HI     = 7
+MARK_COL        = 2
+CHECK_CH        = 17
+COL_MARK        = 5
 
 ; Title and menu geometry. Item hit boxes share one column and width.
 TITLE_NAME_ROW  = 8
@@ -177,5 +188,87 @@ MENU_SET_LEN    = 8
 SET_PC_LEN      = 25
 SET_C64_LEN     = 14
 
-; Module ids for load_module. Stage 1 ships main only.
+; Module ids for load_module. X = prog_zone selects a zone file,
+; so zone 1 is module 1.
 MOD_MAIN        = 0
+MOD_ZONE1       = 1
+MOD_ZONE2       = 2
+
+; jsr here. loader.s keeps a jump at this address.
+LOAD_MODULE     = $C003
+
+; Map image. Unpacked at MAP_BASE by the zone file. The header is 16
+; bytes, then 1000 screen bytes, 1000 colour bytes, then nodes.
+;   header +0 zone, +1 bg, +2 mc1, +3 mc2, +4 node count,
+;   +5 start node, +6 stop count, +8 route offset from MAP_BASE.
+; A node is 18 bytes:
+;   +0 type, +1 col, +2 row, +3 pass index ($FF if none),
+;   +4 lesson number, +5 four neighbours, +9 four route indexes,
+;   +13 four route lengths. $FF is no neighbour.
+; Route bytes are (col, screen row) pairs. The pair index is one byte.
+MAP_BASE        = $6000
+MAP_HDR         = 16
+MAP_SCREEN      = $6010
+MAP_COLOR       = $63F8
+MAP_NODES       = $67E0
+NODE_SIZE       = 18
+NODE_TYPE       = 0
+NODE_COL        = 1
+NODE_ROW        = 2
+NODE_PASS       = 3
+NODE_NUM        = 4
+NODE_N          = 5
+NODE_OFF        = 9
+NODE_LEN        = 13
+NODE_NONE       = $FF
+NT_LESSON       = 1
+NT_GAME         = 2
+NT_GATE         = 3
+NT_TUNNEL       = 4
+NT_START        = 5
+DIR_UP          = 0
+DIR_DOWN        = 1
+DIR_LEFT        = 2
+DIR_RIGHT       = 3
+
+; How many zones have a map file. A later zone can be "open" and
+; still have nothing to load.
+ZONE_MAX        = 8
+ZONE_MAPS       = 2
+
+; One cell step every N frames. Short paths stay quick in the tests.
+WALK_EVERY      = 2
+
+; Traveller sprite. Slot 1 is frame 0. Slot 2 is frame 1.
+TRAV_DATA       = $8040
+TRAV_SLOT       = 1
+COL_TRAV        = 7
+COL_LOCKED      = 2
+COL_STAR        = 7
+STAR_CH         = 16
+
+; Lesson picture title is the 11 cells of "TYPING SAGA".
+LESSON_TITLE_LEN = 11
+SOON_ROW        = 10
+SOON_COL        = 14
+SOON_LEN        = 11
+GATE_ROW        = 10
+GATE_COL        = 15
+GATE_LEN        = 9
+TUN_ROW         = 2
+TUN_COL         = 17
+TUN_LEN         = 6
+ZONE1_NAME_LEN  = 11
+ZONE2_NAME_LEN  = 9
+
+; Progress RAM, shaped for the stage-4 student file.
+;   prog_ver +0  version (PROG_FILE_VER)
+;   prog_layout +1  0 = PC, 1 = C64
+;   prog_zone +2  1-based zone the traveller is in
+;   prog_node +3  node, or NODE_NONE to mean the map's start
+;   prog_open +4  bit 0 = zone 1 is open (1 << zone-1)
+;   prog_passed +5  eight bytes, stops passed in that zone
+;   prog_stars +13  eight by eight star counts, 0..3
+PROG_FILE_VER   = 1
+PROG_PASSED_OFF = 5
+PROG_STARS_OFF  = 13

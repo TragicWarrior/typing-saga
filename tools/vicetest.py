@@ -19,6 +19,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import consts
+import gen_map
 import keys
 
 PORT = int(os.environ.get("VICE_PORT", "6610"))
@@ -324,6 +325,38 @@ def peek_chars(mon, addr, n):
     return bytes(b & 0x7F for b in mon.peek(addr, n))
 
 
+def vic_color(mon, addr):
+    """VIC colour registers read back with the high nibble set."""
+    return mon.peek(addr)[0] & 15
+
+
+def wait_settled_map(mon, lab, c, zone, name, start_i, start, timeout=8):
+    """Wait until show_map has finished, not merely until prog_zone changes.
+
+    prog_zone and screen_id flip before the new image and sprite are
+    written, so a wait on those two alone samples the old screen.
+    """
+    name_col = (40 - len(name)) // 2
+    sprite_x = start["col"] * 8 + c["SPRITE_X0"]
+    want_x = sprite_x & 255
+    want_y = start["row"] * 8 + c["SPRITE_Y0"]
+    want_hi = 2 if sprite_x >= 256 else 0
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if (mon.peek(lab["prog_zone"])[0] == zone
+                and mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
+                and mon.peek(lab["map_node"])[0] == start_i
+                and peek_chars(mon, cell_addr(c, 0, name_col), len(name))
+                == name.encode()
+                and mon.peek(0xD002)[0] == want_x
+                and mon.peek(0xD003)[0] == want_y
+                and (mon.peek(0xD010)[0] & 2) == want_hi):
+            wait_frames(mon, lab, 2)
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def poke_mouse(mon, lab, x, y, btn):
     """Absolute pointer poke. The CPU stays frozen until the pokes land."""
     mon.poke_many([
@@ -334,6 +367,27 @@ def poke_mouse(mon, lab, x, y, btn):
         (lab["dbg_mouse"], 1),
     ])
     wait_frames(mon, lab, 4)
+
+
+def wait_node(mon, lab, node, timeout=4):
+    """Poll until the traveller's node matches. Returns the last id."""
+    deadline = time.time() + timeout
+    got = None
+    while time.time() < deadline:
+        got = mon.peek(lab["map_node"])[0]
+        if got == node:
+            return got
+        time.sleep(0.02)
+    return got
+
+
+def node_named(built, kind, number=None):
+    for index, node in enumerate(built["nodes"]):
+        if node["type"] != kind:
+            continue
+        if number is None or node["number"] == number:
+            return index, node
+    raise SystemExit("missing node")
 
 
 def screen_text(data):
@@ -353,7 +407,8 @@ def main():
     lab = labels(lbl_path)
     for name in ("ready", "layout_mode", "frames", "dbg_row", "dbg_col",
                  "dbg_shift", "screen_id", "menu_sel", "dbg_mouse",
-                 "mouse_x", "mouse_y"):
+                 "mouse_x", "mouse_y", "map_node", "prog_zone",
+                 "prog_passed", "dbg_pass", "dbg_stars"):
         if name not in lab:
             raise SystemExit("label file has no %s" % name)
     c = consts.load()
@@ -433,6 +488,11 @@ def main():
         wait_frames(mon, lab, 4)
         x2 = u16(mon.peek(lab["mouse_x"], 2))
         check("mouse_wrap", x2 == x1 - 6, "x %d -> %d" % (x1, x2))
+        y0 = mon.peek(lab["mouse_y"])[0]
+        mon.poke_many([(lab["dbg_poty"], 8)])
+        wait_frames(mon, lab, 4)
+        y1 = mon.peek(lab["mouse_y"])[0]
+        check("mouse_dy_up", y1 == (y0 - 4) & 255, "y %d -> %d" % (y0, y1))
 
         poke_mouse(mon, lab, 100, 80, 0)
         sx = mon.peek(0xD000)[0]
@@ -451,6 +511,14 @@ def main():
                                    mon.peek(lab["menu_sel"])[0], start))
         check("shot_menu", shot(mon, os.path.join(shots, "02_menu.png")))
 
+        poke_mouse(mon, lab, 160, 100, 2)
+        poke_mouse(mon, lab, 160, 100, 0)
+        check("right_back", mon.peek(lab["screen_id"])[0] == c["SCR_TITLE"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+        tap(mon, lab, by_name["return"])
+        check("menu_again", mon.peek(lab["screen_id"])[0] == c["SCR_MENU"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+
         hx = c["MENU_ITEM_COL"] * 8 + 4
         hy = c["MENU_ITEM1_ROW"] * 8 + 4
         poke_mouse(mon, lab, hx, hy, 0)
@@ -468,6 +536,24 @@ def main():
               and c64_item == b"Use C64 layout",
               "id=%d %r %r" % (mon.peek(lab["screen_id"])[0], pc_item, c64_item))
         check("shot_settings", shot(mon, os.path.join(shots, "03_settings.png")))
+        mark0 = mon.peek(cell_addr(c, c["MENU_ITEM0_ROW"], c["MARK_COL"]))[0]
+        mark1 = mon.peek(cell_addr(c, c["MENU_ITEM1_ROW"], c["MARK_COL"]))[0]
+        hi0 = mon.peek(cell_addr(c, c["MENU_ITEM0_ROW"], c["MENU_ITEM_COL"]))[0]
+        check("layout_mark_pc",
+              mark0 == c["CHECK_CH"] and mark1 == 32 and (hi0 & 128) != 0,
+              "mark %d %d hi=%d" % (mark0, mark1, hi0))
+        tap(mon, lab, by_name["cud"])
+        mark0 = mon.peek(cell_addr(c, c["MENU_ITEM0_ROW"], c["MARK_COL"]))[0]
+        mark1 = mon.peek(cell_addr(c, c["MENU_ITEM1_ROW"], c["MARK_COL"]))[0]
+        hi1 = mon.peek(cell_addr(c, c["MENU_ITEM1_ROW"], c["MENU_ITEM_COL"]))[0]
+        check("layout_mark_stays",
+              mark0 == c["CHECK_CH"] and mark1 == 32
+              and mon.peek(lab["menu_sel"])[0] == 1
+              and mon.peek(lab["layout_mode"])[0] == 0
+              and (hi1 & 128) != 0,
+              "mark %d %d sel=%d mode=%d" % (
+                  mark0, mark1, mon.peek(lab["menu_sel"])[0],
+                  mon.peek(lab["layout_mode"])[0]))
 
         tap(mon, lab, by_name["stop"])
         check("menu_back", mon.peek(lab["screen_id"])[0] == c["SCR_MENU"],
@@ -479,6 +565,52 @@ def main():
         check("menu_up", mon.peek(lab["menu_sel"])[0] == 0,
               "sel=%d" % mon.peek(lab["menu_sel"])[0])
         tap(mon, lab, by_name["return"])
+
+        z1 = gen_map.build(os.path.join(ROOT, "maps", "zone1.txt"))
+        z2 = gen_map.build(os.path.join(ROOT, "maps", "zone2.txt"))
+        _start_i, start = node_named(z1, gen_map.START)
+        lesson_i, lesson = node_named(z1, gen_map.LESSON, 1)
+        _lock_i, locked = node_named(z1, gen_map.LESSON, 2)
+        _tun_i, tunnel = node_named(z1, gen_map.TUNNEL)
+        gate_i, _gate = node_named(z1, gen_map.GATE)
+        z2_start_i, z2_start = node_named(z2, gen_map.START)
+        z2_tun_i, _z2_tun = node_named(z2, gen_map.TUNNEL)
+        name_col = (40 - len(z1["name"])) // 2
+        zone_name = peek_chars(mon, cell_addr(c, 0, name_col), len(z1["name"]))
+        sx = mon.peek(0xD002)[0]
+        sy = mon.peek(0xD003)[0]
+        sh = mon.peek(0xD010)[0]
+        want_x = (start["col"] * 8 + c["SPRITE_X0"]) & 255
+        want_y = start["row"] * 8 + c["SPRITE_Y0"]
+        check("map_zone1",
+              mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
+              and vic_color(mon, 0xD021) == z1["bg"]
+              and zone_name == z1["name"].encode()
+              and mon.peek(lab["map_node"])[0] == z1["start"]
+              and (mon.peek(0xD015)[0] & 2) == 2
+              and sx == want_x and sy == want_y and (sh & 2) == 0,
+              "id=%d bg=%d %r node=%d sprite %d,%d hi=%02x" % (
+                  mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021),
+                  zone_name, mon.peek(lab["map_node"])[0], sx, sy, sh))
+        check("shot_map", shot(mon, os.path.join(shots, "06_map.png")))
+        open_ink = mon.peek(
+            c["COLORRAM"] + lesson["row"] * 40 + lesson["col"])[0] & 15
+        lock_ink = mon.peek(
+            c["COLORRAM"] + locked["row"] * 40 + locked["col"])[0] & 15
+        check("stop_open", open_ink == 7 and lock_ink == c["COL_LOCKED"],
+              "open=%d locked=%d" % (open_ink, lock_ink))
+
+        tap(mon, lab, by_name["cud"])
+        got = wait_node(mon, lab, lesson_i)
+        check("walk_lesson", got == lesson_i, "node=%s" % got)
+        tap(mon, lab, by_name["return"])
+        title = peek_chars(mon, cell_addr(c, c["TITLE_ROW"], c["TITLE_NAME_COL"]), 8)
+        check("lesson_screen",
+              mon.peek(lab["screen_id"])[0] == c["SCR_LESSON"]
+              and vic_color(mon, 0xD021) == c["BG"]
+              and title == b"LESSON 1",
+              "id=%d bg=%d %r" % (
+                  mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021), title))
 
         kb_off = c["KB_ROW"] * 40
         kb = mon.peek(c["COLORRAM"] + kb_off, 400)
@@ -494,7 +626,7 @@ def main():
         check("finger_colors",
               bad == 0 and inks and letter["cells"][0][1] == c["COL_PINKY"]
               and space_ink == c["COL_THUMB"]
-              and mon.peek(lab["screen_id"])[0] == c["SCR_TYPE"],
+              and mon.peek(lab["screen_id"])[0] == c["SCR_LESSON"],
               "%d colour bytes differ" % bad)
 
         status_addr = c["SCREEN"] + c["STATUS_ROW"] * 40 + c["STATUS_COL"]
@@ -573,13 +705,29 @@ def main():
         check("f1_ignored", mon.peek(lab["layout_mode"])[0] == 0,
               "mode=%d" % mon.peek(lab["layout_mode"])[0])
 
-        # Settings, then back through the menu onto a fresh typing screen.
+        # Lesson BACK is the map. Map BACK is the menu. Start returns
+        # to the same stop, and Return enters it again.
+        tap(mon, lab, by_name["stop"])
+        check("lesson_back_map",
+              mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
+              and vic_color(mon, 0xD021) == z1["bg"]
+              and mon.peek(lab["prog_passed"])[0] == 0,
+              "id=%d bg=%d passed=%d" % (
+                  mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021),
+                  mon.peek(lab["prog_passed"])[0]))
         tap(mon, lab, by_name["stop"])
         tap(mon, lab, by_name["cud"])
         tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["cud"])
         tap(mon, lab, by_name["return"])
+        mark0 = mon.peek(cell_addr(c, c["MENU_ITEM0_ROW"], c["MARK_COL"]))[0]
+        mark1 = mon.peek(cell_addr(c, c["MENU_ITEM1_ROW"], c["MARK_COL"]))[0]
+        check("layout_mark_c64",
+              mark0 == 32 and mark1 == c["CHECK_CH"]
+              and mon.peek(lab["layout_mode"])[0] == 1,
+              "mark %d %d mode=%d" % (mark0, mark1, mon.peek(lab["layout_mode"])[0]))
         tap(mon, lab, by_name["stop"])
+        tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["return"])
         layout = mon.peek(lab["layout_mode"])[0]
         status = bytes(mon.peek(status_addr, c["STATUS_LEN"]))
@@ -600,11 +748,13 @@ def main():
         check("shot_c64", shot(mon, c64_png), c64_png)
 
         tap(mon, lab, by_name["stop"])
+        tap(mon, lab, by_name["stop"])
         tap(mon, lab, by_name["cud"])
         tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["cud"], shift=1)
         tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["stop"])
+        tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["return"])
         layout = mon.peek(lab["layout_mode"])[0]
         status = bytes(mon.peek(status_addr, c["STATUS_LEN"]))
@@ -612,6 +762,94 @@ def main():
         check("layout_pc_again", layout == 0, "mode=%d" % layout)
         check("status_pc_again", status == pc_text.encode(), "got %r" % status)
         check("legend_pc_again", legend == (ord(";") | 128), "glyph=%d" % legend)
+
+        tap(mon, lab, by_name["stop"])
+        mon.poke_many([
+            (lab["dbg_stars"], 2),
+            (lab["dbg_pass"], 1),
+        ])
+        wait_frames(mon, lab, 8)
+        star_at = c["SCREEN"] + lesson["row"] * 40 + lesson["col"] + 1
+        stars = mon.peek(star_at, 3)
+        check("pass_stars",
+              mon.peek(lab["prog_passed"])[0] == 1
+              and bytes(stars[:2]) == bytes([c["STAR_CH"], c["STAR_CH"]])
+              and stars[2] != c["STAR_CH"],
+              "passed=%d stars=%s" % (mon.peek(lab["prog_passed"])[0], stars))
+
+        tx = tunnel["col"] * 8 + 4
+        ty = tunnel["row"] * 8 + 4
+        poke_mouse(mon, lab, tx, ty, 1)
+        poke_mouse(mon, lab, tx, ty, 0)
+        got = wait_node(mon, lab, _tun_i)
+        check("click_tunnel", got == _tun_i, "node=%s" % got)
+        tap(mon, lab, by_name["return"])
+        meadow = peek_chars(
+            mon, cell_addr(c, c["MENU_ITEM0_ROW"], c["MENU_ITEM_COL"]),
+            c["ZONE1_NAME_LEN"])
+        other = peek_chars(
+            mon, cell_addr(c, c["MENU_ITEM1_ROW"], c["MENU_ITEM_COL"]),
+            c["ZONE2_NAME_LEN"])
+        check("tunnel_one",
+              mon.peek(lab["screen_id"])[0] == c["SCR_TUNNEL"]
+              and meadow == b"HOME MEADOW" and other != b"TOP RIDGE",
+              "id=%d %r %r" % (mon.peek(lab["screen_id"])[0], meadow, other))
+        tap(mon, lab, by_name["stop"])
+
+        mon.poke_many([
+            (lab["prog_passed"], z1["stops"] - 1),
+            (lab["map_node"], gate_i),
+            (lab["dbg_stars"], 1),
+            (lab["dbg_pass"], 1),
+        ])
+        wait_settled_map(
+            mon, lab, c, 2, z2["name"], z2_start_i, z2_start)
+        z2_col = (40 - len(z2["name"])) // 2
+        ridge = peek_chars(mon, cell_addr(c, 0, z2_col), len(z2["name"]))
+        sx = mon.peek(0xD002)[0]
+        sy = mon.peek(0xD003)[0]
+        sh = mon.peek(0xD010)[0]
+        want_x = (z2_start["col"] * 8 + c["SPRITE_X0"]) & 255
+        want_y = z2_start["row"] * 8 + c["SPRITE_Y0"]
+        check("zone2",
+              mon.peek(lab["prog_zone"])[0] == 2
+              and mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
+              and vic_color(mon, 0xD021) == z2["bg"]
+              and ridge == z2["name"].encode()
+              and mon.peek(lab["map_node"])[0] == z2_start_i
+              and sx == want_x and sy == want_y and (sh & 2) == 2,
+              "zone=%d id=%d bg=%d %r node=%d sprite %d,%d hi=%02x" % (
+                  mon.peek(lab["prog_zone"])[0], mon.peek(lab["screen_id"])[0],
+                  vic_color(mon, 0xD021), ridge, mon.peek(lab["map_node"])[0],
+                  sx, sy, sh))
+        check("shot_zone2", shot(mon, os.path.join(shots, "07_zone2.png")))
+
+        tap(mon, lab, by_name["clr"])
+        got = wait_node(mon, lab, z2_tun_i)
+        check("walk_tunnel2", got == z2_tun_i, "node=%s" % got)
+        tap(mon, lab, by_name["return"])
+        meadow = peek_chars(
+            mon, cell_addr(c, c["MENU_ITEM0_ROW"], c["MENU_ITEM_COL"]),
+            c["ZONE1_NAME_LEN"])
+        ridge_item = peek_chars(
+            mon, cell_addr(c, c["MENU_ITEM1_ROW"], c["MENU_ITEM_COL"]),
+            c["ZONE2_NAME_LEN"])
+        check("tunnel_both",
+              meadow == b"HOME MEADOW" and ridge_item == b"TOP RIDGE"
+              and mon.peek(lab["menu_sel"])[0] == 0,
+              "%r %r sel=%d" % (meadow, ridge_item, mon.peek(lab["menu_sel"])[0]))
+        tap(mon, lab, by_name["return"])
+        wait_settled_map(
+            mon, lab, c, 1, z1["name"], z1["start"], start)
+        meadow = peek_chars(mon, cell_addr(c, 0, name_col), len(z1["name"]))
+        check("tunnel_home",
+              mon.peek(lab["prog_zone"])[0] == 1
+              and vic_color(mon, 0xD021) == z1["bg"]
+              and meadow == b"HOME MEADOW"
+              and mon.peek(lab["map_node"])[0] == z1["start"],
+              "zone=%d bg=%d %r node=%d" % (
+                  mon.peek(lab["prog_zone"])[0], vic_color(mon, 0xD021),
+                  meadow, mon.peek(lab["map_node"])[0]))
 
     return 1 if fails else 0
 

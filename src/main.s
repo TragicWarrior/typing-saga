@@ -69,6 +69,33 @@ draw_ink:       .res 1
 draw_rev:       .res 1
 draw_i:         .res 1
 
+; Student progress. Layout is documented at PROG_FILE_VER in constants.
+prog_ver:       .res 1
+prog_layout:    .res 1
+prog_zone:      .res 1
+prog_node:      .res 1
+prog_open:      .res 1
+prog_passed:    .res 8
+prog_stars:     .res 64
+map_node:       .res 1
+zone_loaded:    .res 1
+walk_on:        .res 1
+walk_frame:     .res 1
+walk_step:      .res 1
+walk_len:       .res 1
+walk_base:      .res 1
+walk_mark:      .res 1
+walk_dest:      .res 1
+walk_goal:      .res 1
+path_n:         .res 1
+path_i:         .res 1
+path_nodes:     .res 9
+bfs_q:          .res 9
+bfs_par:        .res 9
+tunnel_id:      .res 4
+dbg_pass:       .res 1
+dbg_stars:      .res 1
+
 .segment "CODE"
 
 ; main: screen off, copy the pictures, then the IRQ, then the echo loop.
@@ -86,6 +113,13 @@ main:
         jsr copy_font
         jsr copy_sprite
         jsr init_pointer
+        lda #PROG_FILE_VER
+        sta prog_ver
+        lda #1
+        sta prog_zone
+        sta prog_open           ; (1 << 0), zone 1 is open
+        lda #NODE_NONE
+        sta prog_node
         jsr show_title
         jsr screen_on
         jsr install_irq
@@ -96,6 +130,8 @@ main:
 ; Drain the IRQ queue. The IRQ only records events; the screen write
 ; happens here so the two never share a pointer.
 main_loop:
+        jsr poll_walk
+        jsr poll_pass
         lda q_r
         cmp q_w
         beq main_loop
@@ -116,8 +152,17 @@ handle_event:
         ldx screen_id
         cpx #SCR_TYPE
         beq @type
+        cpx #SCR_LESSON
+        beq @lesson
         jmp nav_event
-@type:  cmp #EV_DEL
+@type:  cmp #EV_BACK
+        bne @keys
+        jmp show_menu
+@lesson:
+        cmp #EV_BACK
+        bne @keys
+        jmp show_map
+@keys:  cmp #EV_DEL
         bne @not_del
         jmp do_del
 @not_del:
@@ -125,10 +170,6 @@ handle_event:
         bne @not_ok
         jmp do_return
 @not_ok:
-        cmp #EV_BACK
-        bne @not_back
-        jmp show_menu
-@not_back:
         cmp #$80
         bcs @ignore
         jmp put_char
@@ -146,6 +187,7 @@ clear_bss:
 .include "screen.s"
 .include "keyboard.s"
 .include "ui.s"
+.include "map.s"
 
 .segment "RODATA"
 
@@ -157,5 +199,7 @@ color_bin:
         .incbin "src/gen/color.bin"
 sprite_bin:
         .incbin "src/gen/sprite.bin"
+traveller_bin:
+        .incbin "src/gen/traveller.bin"
 
 .include "gen/keys.inc"
