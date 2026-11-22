@@ -472,19 +472,25 @@ draw_line:
         rts
 
 ; line_color: Y is the screen column. clock_dig is the text index.
-; clock_hi is the glyph, only so the colour write can reload Y.
+; clock_hi is the glyph. err_test reuses Y as a bit index, so the
+; column is saved. Only the cell under the cursor goes red on a
+; wrong drill key. Cells after it stay the ahead colour.
 line_color:
         lda clock_dig
         cmp les_len
         bcs @ahead
         cmp les_pos
         bcc @past
+        bne @ahead
         lda les_wrong
         bne @bad
-        lda #LES_AHEAD
-        jmp @ink
-@past:  lda clock_dig
+        jmp @ahead
+@past:  tya
+        pha
+        lda clock_dig
         jsr err_test
+        pla
+        tay
         bcs @bad
         lda #LES_OK
         jmp @ink
@@ -715,11 +721,38 @@ bcd_bin:
         adc mul_a
         rts
 
-; hud_draw: M:SS, gross-so-far, accuracy. Zeros until a second has passed.
+; hud_draw: TIME M:SS, gross WPM, accuracy. The picture's status
+; line shares this row, so the row is cleared before the fields.
 hud_draw:
         lda #HUD_ROW
+        jsr blank_row
+        lda #<hud_time
+        sta ptr
+        lda #>hud_time
+        sta ptr + 1
+        lda #HUD_ROW
+        ldx #HUD_LAB_TIME
+        ldy #HUD_TIME_LEN
+        jsr words_at
+        lda #<hud_wpm
+        sta ptr
+        lda #>hud_wpm
+        sta ptr + 1
+        lda #HUD_ROW
+        ldx #HUD_LAB_WPM
+        ldy #HUD_WPM_LEN
+        jsr words_at
+        lda #<hud_acc
+        sta ptr
+        lda #>hud_acc
+        sta ptr + 1
+        lda #HUD_ROW
+        ldx #HUD_LAB_ACC
+        ldy #HUD_ACC_LEN
+        jsr words_at
+        lda #HUD_ROW
         jsr row_addr
-        ldy #HUD_COL
+        ldy #HUD_CLOCK_COL
         lda clock_s + 1
         bne @cap
         lda clock_s
@@ -736,7 +769,7 @@ hud_draw:
         iny
         lda #$39
         sta (cptr),y
-        jmp @wpm
+        jmp @nums
 @split: lda clock_s
         sta div_n
         lda #0
@@ -756,30 +789,30 @@ hud_draw:
         iny
         lda div_r
         jsr two_digits
-@wpm:   lda #HUD_ROW
+@nums:  lda #HUD_ROW
         jsr row_addr
-        ldy #8
+        ldy #HUD_WPM_COL
         jsr live_gross
         jsr three_here
-        lda #$20
-        sta (cptr),y
-        iny
-        lda #$57
-        sta (cptr),y
-        iny
-        lda #$50
-        sta (cptr),y
-        iny
-        lda #$4d
-        sta (cptr),y
-        iny
-        iny
+        lda #HUD_ROW
+        jsr row_addr
+        ldy #HUD_ACC_COL
         jsr live_acc
         jsr three_here
-        lda #$25
+        lda #$25                ; '%'
         sta (cptr),y
-        jsr hud_ink
-        rts
+        jmp hud_ink
+
+; words_at: A is the row, X the column, Y the length. ptr is the text.
+words_at:
+        sta draw_row
+        stx draw_col
+        sty draw_len
+        lda #COL_TEXT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jmp draw_text
 
 ; two_digits: A is 0..59. Writes two screen codes at Y and leaves Y
 ; on the last one. cptr is the row.
@@ -803,7 +836,8 @@ two_digits:
         sta (cptr),y
         rts
 
-; three_here: sess scratch is not used. div_n is the value. Three digits.
+; three_here: div_n is the value. Three columns, spaces for leading
+; zeros, so 42 is " 42" and 0 is "  0". Y comes back past the field.
 three_here:
         lda div_n + 1
         beq @use
@@ -827,14 +861,26 @@ three_here:
         lda div_r
         pha
         lda div_n
+        ldx #1                  ; 1 = still skipping leading zeros
+        cmp #0
+        bne @hd
+        lda #$20
+        bne @hs
+@hd:    ldx #0
         clc
         adc #$30
-        sta (cptr),y
+@hs:    sta (cptr),y
         iny
         pla
-        clc
+        cpx #1
+        bne @td
+        cmp #0
+        bne @td
+        lda #$20
+        bne @ts
+@td:    clc
         adc #$30
-        sta (cptr),y
+@ts:    sta (cptr),y
         iny
         pla
         clc
@@ -1151,7 +1197,7 @@ show_result:
         sta clock_dig
         ldx #>res_gross
         ldy #5
-        lda #4
+        lda #RES_GROSS_ROW
         jsr label_at
         lda sess_gross
         jsr digits_at_8
@@ -1159,7 +1205,7 @@ show_result:
         sta clock_dig
         ldx #>res_net
         ldy #3
-        lda #6
+        lda #RES_NET_ROW
         jsr label_at
         lda sess_net
         jsr digits_at_8
@@ -1167,20 +1213,20 @@ show_result:
         sta clock_dig
         ldx #>res_acc
         ldy #3
-        lda #8
+        lda #RES_ACC_ROW
         jsr label_at
         lda sess_acc
         jsr digits_at_8
-        lda #8
+        lda #RES_ACC_ROW
         jsr row_addr
-        ldy #11
+        ldy #RES_NUM_COL + 3
         lda #$25                ; '%'
         sta (cptr),y
         lda #<res_err
         sta clock_dig
         ldx #>res_err
         ldy #6
-        lda #10
+        lda #RES_ERR_ROW
         jsr label_at
         lda les_errors
         jsr digits_at_8
@@ -1188,20 +1234,20 @@ show_result:
         sta clock_dig
         ldx #>res_star
         ldy #5
-        lda #12
+        lda #RES_STAR_ROW
         jsr label_at
-        lda sess_stars
-        jsr digits_at_8
+        jsr draw_stars
+        jsr draw_verdict
         jsr worst_keys
         lda #<res_worst
         sta clock_dig
         ldx #>res_worst
         ldy #5
-        lda #14
+        lda #RES_WORST_ROW
         jsr label_at
-        lda #14
+        lda #RES_WORST_ROW
         jsr row_addr
-        ldy #8
+        ldy #RES_WORST_COL
         lda wch
         sta (cptr),y
         iny
@@ -1216,7 +1262,7 @@ show_result:
         sta clock_dig
         ldx #>res_go
         ldy #16
-        lda #16
+        lda #RES_GO_ROW
         jsr label_at
         lda #SCR_RESULT
         sta screen_id
@@ -1240,11 +1286,76 @@ label_at:
         jsr draw_text
         jmp hud_ink_row
 
+; draw_stars: three stars. Earned ones are the filled glyph in
+; yellow. The rest are the hollow glyph in white.
+draw_stars:
+        lda #RES_STAR_ROW
+        jsr row_addr
+        ldy #RES_STAR_COL
+        ldx #0
+@s:     stx clock_dig
+        cpx sess_stars
+        bcc @got
+        lda #STAR_EMPTY
+        ldx #COL_TEXT
+        bne @put
+@got:   lda #STAR_CH
+        ldx #COL_STAR
+@put:   sta (cptr),y
+        txa
+        pha
+        ldx clock_dig
+        lda cptr + 1
+        pha
+        clc
+        adc #>(COLORRAM - SCREEN)
+        sta cptr + 1
+        pla
+        tax
+        pla
+        sta (cptr),y
+        stx cptr + 1
+        ldx clock_dig
+        iny
+        inx
+        cpx #3
+        bne @s
+        rts
+
+; draw_verdict: PASSED in green when the star bar was met, else
+; TRY AGAIN in red. Spaces stay the black that clear_display stored.
+draw_verdict:
+        lda sess_stars
+        beq @again
+        lda #<res_pass
+        sta ptr
+        lda #>res_pass
+        sta ptr + 1
+        lda #RES_PASS_LEN
+        sta draw_len
+        lda #LES_OK
+        bne @draw
+@again: lda #<res_again
+        sta ptr
+        lda #>res_again
+        sta ptr + 1
+        lda #RES_AGAIN_LEN
+        sta draw_len
+        lda #LES_BAD
+@draw:  sta draw_ink
+        lda #RES_PASS_ROW
+        sta draw_row
+        lda #1
+        sta draw_col
+        lda #0
+        sta draw_rev
+        jmp draw_text
+
 digits_at_8:
         pha
         lda draw_row
         jsr row_addr
-        ldy #8
+        ldy #RES_NUM_COL
         pla
         sta div_n
         lda #0
@@ -1353,6 +1464,16 @@ res_worst:
         .byte "WORST"
 res_go:
         .byte "RETURN CONTINUES"
+hud_time:
+        .byte "TIME"
+hud_wpm:
+        .byte "WPM"
+hud_acc:
+        .byte "ACC"
+res_pass:
+        .byte "PASSED"
+res_again:
+        .byte "TRY AGAIN"
 star_tab:
         .byte Z1_PASS_WPM, Z1_PASS_ACC, Z1_STAR2_WPM, Z1_STAR2_ACC, Z1_STAR3_WPM, Z1_STAR3_ACC
         .byte Z2_PASS_WPM, Z2_PASS_ACC, Z2_STAR2_WPM, Z2_STAR2_ACC, Z2_STAR3_WPM, Z2_STAR3_ACC

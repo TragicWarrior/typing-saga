@@ -50,6 +50,9 @@ ICON_GAME = 152
 ICON_GATE = 153
 ICON_TUNNEL = 154
 ICON_START = 155
+# Hollow star for an unearned result. Stamped after the reverse pass,
+# over a reversed map tile that nothing draws.
+STAR_EMPTY = 156
 
 
 def _hires(rows):
@@ -284,6 +287,10 @@ def font_bytes():
         ICON_START: [
             "00011000", "00100100", "01000010", "10000001",
             "10000001", "01000010", "00100100", "00011000",
+        ],
+        STAR_EMPTY: [
+            "00100", "10101", "01010", "10001",
+            "01010", "10101", "00100",
         ],
     }
     for code, rows in plates.items():

@@ -322,6 +322,10 @@ def cell_addr(c, row, col):
     return c["SCREEN"] + row * 40 + col
 
 
+def cell_ink(mon, c, row, col):
+    return mon.peek(c["COLORRAM"] + row * 40 + col)[0] & 15
+
+
 def peek_chars(mon, addr, n):
     """Screen codes with the reverse bit cleared."""
     return bytes(b & 0x7F for b in mon.peek(addr, n))
@@ -380,10 +384,11 @@ def glyph_key(by_name, ch):
     return by_name[ch.upper()]
 
 
-def type_drill(mon, lab, by_name, text, wrong):
-    """One wrong key, then the drill. The debug clock is set before the
-    key that finishes it, so the grade does not depend on the CIA."""
-    tap(mon, lab, wrong)
+def type_chars(mon, lab, by_name, text):
+    """Type text. The debug clock is set before the last key, so the
+    grade does not depend on the CIA."""
+    if not text:
+        return
     last = len(text) - 1
     for index, ch in enumerate(text):
         if index == last:
@@ -660,6 +665,10 @@ def main():
               and title == b"LESSON 1",
               "id=%d bg=%d %r" % (
                   mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021), title))
+        hud = peek_chars(mon, cell_addr(c, c["HUD_ROW"], 0), 30)
+        check("hud_row",
+              hud == b"TIME 0:00   WPM   0   ACC 100%",
+              "got %r" % hud)
 
         kb_off = c["KB_ROW"] * 40
         kb = mon.peek(c["COLORRAM"] + kb_off, 400)
@@ -786,11 +795,25 @@ def main():
         check("layout_pc_again", layout == 0, "mode=%d" % layout)
         check("legend_pc_again", legend == (ord(";") | 128), "glyph=%d" % legend)
 
-        # One wrong key, then the drill. The debug clock is 10 seconds,
-        # so the grade matches gen_lessons.grade and not the CIA.
+        # One wrong key turns the current cell red and leaves the next
+        # cell white. The right key then turns the typed cell green.
         want = gen_lessons.grade(
             len(lesson_text) + 1, len(lesson_text), 1, 10, 1)
-        type_drill(mon, lab, by_name, lesson_text, by_name["D"])
+        tap(mon, lab, by_name["D"])
+        bad_ink = cell_ink(mon, c, c["LES_ROW0"], c["LES_COL"])
+        next_ink = cell_ink(mon, c, c["LES_ROW0"], c["LES_COL"] + 1)
+        check("typed_wrong",
+              bad_ink == c["LES_BAD"] and next_ink == c["LES_AHEAD"],
+              "ink %d %d" % (bad_ink, next_ink))
+        check("shot_lesson",
+              shot(mon, os.path.join(shots, "08_lesson.png")))
+        tap(mon, lab, glyph_key(by_name, lesson_text[0]))
+        ok_ink = cell_ink(mon, c, c["LES_ROW0"], c["LES_COL"])
+        cur_ink = cell_ink(mon, c, c["LES_ROW0"], c["LES_COL"] + 1)
+        check("typed_green",
+              ok_ink == c["LES_OK"] and cur_ink == c["LES_AHEAD"],
+              "ink %d %d" % (ok_ink, cur_ink))
+        type_chars(mon, lab, by_name, lesson_text[1:])
         deadline = time.time() + 5
         sid = 0
         while time.time() < deadline:
@@ -810,6 +833,31 @@ def main():
               and errs == 1,
               "id=%d gross=%d net=%d acc=%d stars=%d err=%d want %s" % (
                   sid, gross, net, acc, stars_n, errs, want))
+        gross_at = peek_chars(
+            mon, cell_addr(c, c["RES_GROSS_ROW"], c["RES_NUM_COL"]), 3)
+        acc_at = peek_chars(
+            mon, cell_addr(c, c["RES_ACC_ROW"], c["RES_NUM_COL"]), 4)
+        star_g = mon.peek(cell_addr(
+            c, c["RES_STAR_ROW"], c["RES_STAR_COL"]), 3)
+        star_c = [
+            cell_ink(mon, c, c["RES_STAR_ROW"], c["RES_STAR_COL"] + i)
+            for i in range(3)]
+        verdict = peek_chars(
+            mon, cell_addr(c, c["RES_PASS_ROW"], 1), c["RES_PASS_LEN"])
+        verdict_ink = cell_ink(mon, c, c["RES_PASS_ROW"], 1)
+        worst = [
+            mon.peek(cell_addr(
+                c, c["RES_WORST_ROW"], c["RES_WORST_COL"] + i * 2))[0]
+            for i in range(3)]
+        check("result_row",
+              gross_at == b" 42" and acc_at == b" 97%"
+              and list(star_g) == [c["STAR_CH"], c["STAR_CH"], c["STAR_EMPTY"]]
+              and star_c == [c["COL_STAR"], c["COL_STAR"], c["COL_TEXT"]]
+              and verdict == b"PASSED" and verdict_ink == c["LES_OK"]
+              and worst[0] == ord("f") and worst[1] == 32 and worst[2] == 32,
+              "gross %r acc %r stars %s ink %s verdict %r %d worst %s" % (
+                  gross_at, acc_at, list(star_g), star_c, verdict,
+                  verdict_ink, worst))
         typed_png = os.path.join(shots, "04_typed.png")
         check("shot_typed", shot(mon, typed_png), typed_png)
         tap(mon, lab, by_name["return"])

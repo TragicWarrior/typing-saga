@@ -291,10 +291,36 @@ LES_CUR_ROW     = 5
 LES_ROW1        = 6
 LES_COL         = 1
 HUD_ROW         = 2
-HUD_COL         = 1
+; The picture's status line sits on this row, so the HUD clears it
+; and writes TIME, WPM, and ACC into these columns.
+HUD_LAB_TIME    = 0
+HUD_CLOCK_COL   = 5
+HUD_LAB_WPM     = 12
+HUD_WPM_COL     = 16
+HUD_LAB_ACC     = 22
+HUD_ACC_COL     = 26
+HUD_TIME_LEN    = 4
+HUD_WPM_LEN     = 3
+HUD_ACC_LEN     = 3
 LES_OK          = 5
 LES_BAD         = 2
 LES_AHEAD       = 1
+; Results rows. Numbers are three columns, space where a leading zero was.
+RES_GROSS_ROW   = 4
+RES_NET_ROW     = 6
+RES_ACC_ROW     = 8
+RES_ERR_ROW     = 10
+RES_STAR_ROW    = 12
+RES_PASS_ROW    = 14
+RES_WORST_ROW   = 16
+RES_GO_ROW      = 18
+RES_NUM_COL     = 8
+RES_STAR_COL    = 8
+RES_WORST_COL   = 8
+RES_PASS_LEN    = 6
+RES_AGAIN_LEN   = 9
+; Hollow star. Hires, so its ink stays in 0..7. 156 is past the plates.
+STAR_EMPTY      = 156
 LES_MARK_N      = 30
 KEY_ERR_N       = 64
 SESS_KEEP       = 8
