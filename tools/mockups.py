@@ -26,7 +26,8 @@ PAL = (
     (0x6C, 0x6C, 0x6C), (0x9A, 0xD2, 0x84), (0x6C, 0x5E, 0xB5), (0x95, 0x95, 0x95),
 )
 
-FLAT = 137
+# Solid ink cell: the reverse of the blank glyph.
+FLAT = 128
 
 
 def render(screen, color, font, d021, d022, d023):
@@ -85,12 +86,6 @@ def _lesson(screen, color, c, lines):
     color[off] = c["COL_CURSOR"]
 
 
-def _flat_font(font):
-    out = bytearray(font)
-    out[FLAT * 8:FLAT * 8 + 8] = b"\xff" * 8
-    return out
-
-
 def _flatten(screen, color, built):
     """Replace the beveled key tiles with a solid finger-coloured cell."""
     for key in built["keys"]:
@@ -130,24 +125,11 @@ def main():
     render(stage["screen"], stage["color"], font, 0, 15, 11).save(
         os.path.join(OUT, "A.png"))
 
-    paper = keys.build(over={
-        "COL_PINKY": 7,
-        "COL_RING": 1,
-        "COL_MIDDLE": 5,
-        "COL_INDEX": 3,
-        "COL_THUMB": 4,
-        "COL_TITLE": 7,
-        "COL_STATUS": 1,
-        "COL_HINT": 1,
-        "COL_TEXT": 1,
-        "COL_CURSOR": 7,
-        "COL_STAGE": 3,
-        "COL_RULE": 3,
-    })
+    paper = keys.build()
     _flatten(paper["screen"], paper["color"], paper)
     _lesson(paper["screen"], paper["color"], paper["c"],
             ("aaa sss ddd fff", "jjj kkk lll ;;;"))
-    render(paper["screen"], paper["color"], _flat_font(font), 6, 14, 0).save(
+    render(paper["screen"], paper["color"], font, 6, 14, 0).save(
         os.path.join(OUT, "B.png"))
 
     dusk = keys.build()

@@ -18,15 +18,17 @@ CTRL = 14
 CAP = 15
 CURSOR = 18
 
-TILE_TOP = 128
-TILE_TR = 129
-TILE_BL = 130
-TILE_BM = 131
-TILE_BR = 132
-TILE_SKY = 133
-TILE_SUN = 134
-TILE_GND = 135
-TILE_ROAD = 136
+# Tiles sit below 128. Screen code + 128 is that glyph with every bit
+# flipped, which is the resting key legend (black letter, ink field).
+TILE_TOP = 19
+TILE_TR = 20
+TILE_BL = 21
+TILE_BM = 22
+TILE_BR = 23
+TILE_SKY = 24
+TILE_SUN = 25
+TILE_GND = 26
+TILE_ROAD = 27
 
 
 def _hires(rows):
@@ -203,6 +205,11 @@ def font_bytes():
     }
     for code, rows in tiles.items():
         data[code * 8:code * 8 + 8] = bytes(rows)
+    # Reverse set. Code+128 is the bitmap with 0 and 1 swapped.
+    for code in range(128):
+        base = code * 8
+        data[base + 128 * 8:base + 129 * 8] = bytes(
+            b ^ 0xFF for b in data[base:base + 8])
     return data
 
 
@@ -211,7 +218,7 @@ def code_of(ch):
     named = {
         "£": POUND, "↑": UP, "←": LEFT, "π": PI, "⏎": RET, "⇧": SHIFT,
         "⌫": BACK, "⌘": CBM, "↕": CUD, "↔": CLR, "⌂": HOME, "⇪": LOCK,
-        "▣": STOP, "⌃": CTRL, "▪": CAP,
+        "▣": STOP, "⌃": CTRL, "▪": 0,
     }
     if ch in named:
         return named[ch]

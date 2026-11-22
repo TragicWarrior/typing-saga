@@ -382,7 +382,16 @@ def main():
         want = list(color_bin[kb_off:kb_off + 400])
         got = [byte & 0x0F for byte in kb]
         bad = sum(1 for a, b in zip(got, want) if a != b)
-        check("finger_colors", bad == 0, "%d colour bytes differ" % bad)
+        inks = (c["COL_INDEX"] == 7 and c["COL_MIDDLE"] == 3
+                and c["COL_RING"] == 5 and c["COL_PINKY"] == 1
+                and c["COL_THUMB"] == 4)
+        letter = by_name["A"]
+        space = by_name["space"]
+        space_ink = next(col for _off, col in space["cells"] if col & 8) & 7
+        check("finger_colors",
+              bad == 0 and inks and letter["cells"][0][1] == c["COL_PINKY"]
+              and space_ink == c["COL_THUMB"],
+              "%d colour bytes differ" % bad)
 
         status_addr = c["SCREEN"] + c["STATUS_ROW"] * 40 + c["STATUS_COL"]
         pc_text = "Mimic PC layout (default)"
@@ -396,7 +405,6 @@ def main():
         boot_png = os.path.join(shots, "01_boot.png")
         check("shot_boot", shot(mon, boot_png), boot_png)
 
-        letter = by_name["A"]
         tap(mon, lab, letter)
         cell = mon.peek(text_at(c, 0, 0))[0]
         cursor = mon.peek(text_at(c, 0, 1))[0]
@@ -412,8 +420,10 @@ def main():
             (lab["dbg_row"], letter["row"]),
         ])
         wait_frames(mon, lab, 4)
+        legend_at = c["SCREEN"] + legend_off
         lit_legend = mon.peek(c["COLORRAM"] + legend_off)[0] & 0x0F
         lit_body = mon.peek(c["COLORRAM"] + body_off)[0] & 0x0F
+        lit_glyph = mon.peek(legend_at)[0]
         mon.poke_many([
             (lab["dbg_row"], 0xFF),
             (lab["dbg_shift"], 0),
@@ -421,10 +431,17 @@ def main():
         wait_frames(mon, lab, 4)
         dim_legend = mon.peek(c["COLORRAM"] + legend_off)[0] & 0x0F
         dim_body = mon.peek(c["COLORRAM"] + body_off)[0] & 0x0F
+        dim_glyph = mon.peek(legend_at)[0]
+        # Held: normal letter in the finger ink, black multicolor face.
+        # Released: reverse glyph (code + 128) and the original colours.
         check("key_light",
-              lit_legend == c["LIT_INK"] and lit_body == ((body_col & 8) | c["LIT_INK"])
-              and dim_legend == (legend_col & 0x0F) and dim_body == (body_col & 0x0F),
-              "lit %d/%d dim %d/%d" % (lit_legend, lit_body, dim_legend, dim_body))
+              lit_glyph == ord("A") and lit_legend == legend_col
+              and lit_body == ((1 << 3) | c["LIT_FACE"])
+              and dim_glyph == (ord("A") | 128)
+              and dim_legend == (legend_col & 0x0F)
+              and dim_body == (body_col & 0x0F),
+              "lit %d/%d g%d dim %d/%d g%d" % (
+                  lit_legend, lit_body, lit_glyph, dim_legend, dim_body, dim_glyph))
         # The hold above typed a second "a". Delete it so later cells line up.
         tap(mon, lab, by_name["del"])
 
@@ -457,7 +474,7 @@ def main():
         legend = mon.peek(colon_addr)[0]
         check("layout_c64", layout == 1, "mode=%d" % layout)
         check("status_c64", status == c64_text.encode(), "got %r" % status)
-        check("legend_c64", legend == ord(":"), "glyph=%d" % legend)
+        check("legend_c64", legend == (ord(":") | 128), "glyph=%d" % legend)
 
         tap(mon, lab, colon)
         colon_c64 = mon.peek(text_at(c, 1, 1))[0]
@@ -476,7 +493,7 @@ def main():
         legend = mon.peek(colon_addr)[0]
         check("layout_pc_again", layout == 0, "mode=%d" % layout)
         check("status_pc_again", status == pc_text.encode(), "got %r" % status)
-        check("legend_pc_again", legend == ord(";"), "glyph=%d" % legend)
+        check("legend_pc_again", legend == (ord(";") | 128), "glyph=%d" % legend)
 
     return 1 if fails else 0
 

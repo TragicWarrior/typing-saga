@@ -43,23 +43,29 @@ RASTER_LINE     = 250
 
 ; Palette. BG is $D021 (also multicolor %00). MC1 is $D022 (%01),
 ; MC2 is $D023 (%10). Finger ink is the low 3 bits; a multicolor cell
-; ORs in bit 3. Lit cells switch the ink to white and keep bit 3.
+; ORs in bit 3.
+;
+; A legend at rest is the reverse glyph (screen code + 128): the letter
+; is background, so it is black, and the cell is the finger ink. Only
+; the light inks of 0-7 keep a black letter readable. Red and blue are
+; too dark, and purple is weak, so those are not finger letters.
+; White is a finger now, so a held key cannot "turn white". It inverts:
+; the legend swaps back to the normal glyph (ink letter on black) and
+; the multicolor face drops to LIT_FACE. Black reads as pressed; the
+; grey bevel (MC1/MC2) stays.
 BORDER          = 0
 BG              = 0
 MC1             = 15
 MC2             = 11
-LIT_INK         = 1
+LIT_FACE        = 0
 
-; Four fingers, mirrored, plus the thumb. Chosen from colours 0-7 so a
-; hires legend can use the same ink (bit 3 must stay clear on hires).
-; Red, purple, green, yellow step outward from the index finger and
-; stay distinct on a black key. Cyan is only the space bar. Black and
-; white are the background and the "held" ink, so they are not fingers.
-COL_PINKY       = 2
-COL_RING        = 4
-COL_MIDDLE      = 5
+; Index yellow, middle cyan, ring green, pinky white. The thumb is the
+; space bar, which has no legend, so it can be purple.
+COL_PINKY       = 1
+COL_RING        = 5
+COL_MIDDLE      = 3
 COL_INDEX       = 7
-COL_THUMB       = 3
+COL_THUMB       = 4
 
 COL_TITLE       = 7
 COL_STATUS      = 1

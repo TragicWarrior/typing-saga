@@ -216,8 +216,14 @@ queue_ev:
         sta q_w
 @full:  rts
 
-; paint_one: walk the key's cells. Held ink is white, with bit 3 kept
-; so a multicolor cell stays multicolor.
+; paint_one: one key, on the frame it changes.
+; idown = 0 restores the resting picture. idown = 1 inverts it.
+; A hires legend keeps its finger ink. Held, bit 7 of the screen code
+; clears, which is the normal glyph: the letter in that ink on black.
+; At rest bit 7 is set, the reverse glyph, so the letter is black and
+; the cell is the ink. A multicolor cell keeps its tile. Held, the ink
+; becomes LIT_FACE (black) and the grey bevel stays, which reads as
+; pressed. Release writes the record's colour back.
 paint_one:
         ldx index
         lda lit_lo,x
@@ -229,23 +235,43 @@ paint_one:
         beq @none
         sta icount
 @cell:  iny
-        lda (iptr),y
+        lda (iptr),y            ; offset low
         sta icptr
         iny
-        lda (iptr),y
+        lda (iptr),y            ; offset high
         clc
         adc #>COLORRAM
         sta icptr+1
         iny
-        lda (iptr),y
-        ldx idown
-        beq @base
-        and #(1 << 3)           ; 8, the multicolor bit
-        ora #LIT_INK
-@base:  sty isave
+        lda (iptr),y            ; resting colour
+        sta iface
+        lda idown
+        beq @rest
+        lda iface
+        and #(1 << 3)           ; 8, skip hires legends
+        beq @rest
+        lda #(1 << 3)           ; 8, multicolor bit
+        ora #LIT_FACE           ; 0, black face
+        jmp @store
+@rest:  lda iface
+@store: sty isave
         ldy #0
         sta (icptr),y
-        ldy isave
+        lda iface
+        and #(1 << 3)           ; 8
+        bne @next               ; plastic keeps its tile
+        lda icptr+1
+        sec
+        sbc #>(COLORRAM - SCREEN)
+        sta icptr+1             ; same cell on the screen
+        lda (icptr),y
+        ldx idown
+        bne @plain
+        ora #(1 << 7)           ; 128, reverse legend
+        jmp @glyph
+@plain: and #$7f                ; normal letter in the finger ink
+@glyph: sta (icptr),y
+@next:  ldy isave
         dec icount
         bne @cell
 @none:  rts

@@ -15,6 +15,7 @@ idown:  .res 1
 icount: .res 1
 index:  .res 1
 isave:  .res 1
+iface:  .res 1          ; resting colour of the cell being painted
 ptr:    .res 2
 cptr:   .res 2
 tmp:    .res 1

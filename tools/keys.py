@@ -136,7 +136,8 @@ def _place(screen, color, legends, key, c):
             if dy == 0 and dx < hires_n:
                 glyph_pc = key["pc_legend"][dx]
                 glyph_c64 = key["c64_legend"][dx]
-                screen[off] = glyph_pc
+                # Resting legend is the reverse bitmap at code+128.
+                screen[off] = glyph_pc | 128
                 color[off] = ink
                 legends.append((off, glyph_pc, glyph_c64))
             else:

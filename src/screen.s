@@ -266,6 +266,7 @@ draw_legends:
         bne @got
 @pc:    ldy #2
 @got:   lda (ptr),y
+        ora #(1 << 7)           ; 128, resting legend is the reverse glyph
         ldy #0
         sta (cptr),y
         clc
