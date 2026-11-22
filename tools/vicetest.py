@@ -365,10 +365,7 @@ def wait_settled_map(mon, lab, c, zone, name, start_i, start, timeout=15):
     written, so a wait on those two alone samples the old screen.
     """
     name_col = (40 - len(name)) // 2
-    sprite_x = start["col"] * 8 + c["SPRITE_X0"]
-    want_x = sprite_x & 255
-    want_y = start["row"] * 8 + c["SPRITE_Y0"]
-    want_hi = 2 if sprite_x >= 256 else 0
+    want_x, want_y, want_hi = trav_pos(c, start)
     deadline = time.time() + timeout
     while time.time() < deadline:
         if (mon.peek(lab["prog_zone"])[0] == zone
@@ -432,6 +429,38 @@ def wait_node(mon, lab, node, timeout=4):
             return got
         time.sleep(0.02)
     return got
+
+
+def trav_pos(c, node):
+    """Sprite registers for a map metatile, feet on the panel."""
+    sprite_x = node["col"] * 8 + c["SPRITE_X0"] + c["TRAV_DX"]
+    want_y = node["row"] * 8 + c["SPRITE_Y0"] - c["TRAV_UP"]
+    want_hi = 2 if sprite_x >= 256 else 0
+    return sprite_x & 255, want_y & 255, want_hi
+
+
+def edge_key(built, src, dest):
+    """Cursor key that walks from src to the neighbouring dest."""
+    for direction, nxt in enumerate(built["nodes"][src]["n"]):
+        if nxt != dest:
+            continue
+        if direction == 0:
+            return "cud", 1
+        if direction == 1:
+            return "cud", 0
+        if direction == 2:
+            return "clr", 1
+        return "clr", 0
+    raise SystemExit("no edge %d -> %d" % (src, dest))
+
+
+def lesson_bar(c, number, stars, play):
+    """Status-bar bytes for a lesson stop, starting at column 2."""
+    glyph = bytes([c["STAR_CH"]] * stars + [c["STAR_EMPTY"]] * (3 - stars))
+    text = ("LESSON %d   " % number).encode("ascii") + glyph
+    if play:
+        text += b"   RETURN = PLAY"
+    return text
 
 
 def node_named(built, kind, number=None):
@@ -1015,7 +1044,28 @@ def check_meteor(disk, lab, c, by_name, check):
                 break
             spawned = mon.peek(c["MET_SPAWNED"])[0]
             if spawned == seen and meteor_falling(mon, c) is None:
-                problem = "no spawn after %r spawned=%d" % (text, spawned)
+                # A word before the quota must spawn on that one step.
+                # The last word leaves an empty sky. Grading runs on
+                # the next fall step, which a three-frame window can
+                # miss, and the freeze then throws the step away.
+                if seen >= quota:
+                    lo = mon.peek(lab["frames"])[0]
+                    mon.poke_many([
+                        (c["MET_EVERY"], 1),
+                        (c["MET_ACC"], 0),
+                        (c["MET_MARK"], (lo - 1) & 0xFF),
+                    ])
+                    sid = mon.peek(lab["screen_id"])[0]
+                    deadline = time.time() + 5
+                    while sid != c["SCR_RESULT"] and time.time() < deadline:
+                        wait_frames(mon, lab, 2)
+                        sid = mon.peek(lab["screen_id"])[0]
+                    if sid == c["SCR_RESULT"]:
+                        break
+                problem = "no spawn after %r spawned=%d id=%d run=%d" % (
+                    text, spawned,
+                    mon.peek(lab["screen_id"])[0],
+                    mon.peek(c["MET_RUN"])[0])
                 break
         if problem:
             check("meteor_pass", False, problem)
@@ -1411,20 +1461,33 @@ def main():
         sx = mon.peek(0xD002)[0]
         sy = mon.peek(0xD003)[0]
         sh = mon.peek(0xD010)[0]
-        want_x = (start["col"] * 8 + c["SPRITE_X0"]) & 255
-        want_y = start["row"] * 8 + c["SPRITE_Y0"]
+        want_x, want_y, want_hi = trav_pos(c, start)
+        d018 = mon.peek(0xD018)[0]
+        chr1 = bytes(mon.peek(c["MAP_FONT"], 2048))
         check("map_zone1",
               mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
               and vic_color(mon, 0xD021) == z1["bg"]
               and zone_name == z1["name"].encode()
               and mon.peek(lab["map_node"])[0] == z1["start"]
               and (mon.peek(0xD015)[0] & 2) == 2
-              and sx == want_x and sy == want_y and (sh & 2) == 0,
-              "id=%d bg=%d %r node=%d sprite %d,%d hi=%02x" % (
+              and sx == want_x and sy == want_y and (sh & 2) == want_hi
+              and (d018 & 0xFE) == c["MAP_D018"]
+              and chr1 == z1["charset"]
+              and (mon.peek(0xD01C)[0] & 2) == 2
+              and vic_color(mon, 0xD025) == c["SPR_MC1"]
+              and vic_color(mon, 0xD026) == c["SPR_MC2"]
+              and vic_color(mon, 0xD028) == c["COL_TRAV_MAP"],
+              "id=%d bg=%d %r node=%d sprite %d,%d hi=%02x d018=%02x "
+              "mc=%02x colours %d %d %d chr=%s" % (
                   mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021),
-                  zone_name, mon.peek(lab["map_node"])[0], sx, sy, sh))
-        map_hint = peek_chars(mon, cell_addr(c, 24, 1), 35)
-        check("map_back_hint", b"RUN/STOP = BACK" in map_hint, repr(map_hint))
+                  zone_name, mon.peek(lab["map_node"])[0], sx, sy, sh, d018,
+                  mon.peek(0xD01C)[0], vic_color(mon, 0xD025),
+                  vic_color(mon, 0xD026), vic_color(mon, 0xD028),
+                  chr1 == z1["charset"]))
+        bar = bytes(mon.peek(cell_addr(c, 24, 2), 5))
+        blank_bar = bytes(mon.peek(cell_addr(c, 23, 1), 8))
+        check("map_back_hint", bar == b"START" and blank_bar == b" " * 8,
+              "bar=%r row23=%r" % (bar, blank_bar))
         check("shot_map", shot(mon, os.path.join(shots, "06_map.png")))
         # Code 32 is the space glyph. It has to be blank, not the path tile.
         blank = bytes(mon.peek(c["FONT"] + 32 * 8, 8))
@@ -1432,31 +1495,71 @@ def main():
         name_space = mon.peek(cell_addr(c, 0, name_col + gap))[0]
         check("map_space", blank == bytes(8) and name_space == 32,
               "glyph=%s cell=%d" % (list(blank), name_space))
-        dot = z1["rows"][5].index(".")
-        pcode = mon.peek(cell_addr(c, 6, dot))[0]
-        check("path_tile", pcode == glyphs.TILE_PATH and pcode != 32,
-              "code=%d" % pcode)
+        road_gx = z1["rows"][1].index("=")
+        road_col = 1 + road_gx * 2
+        road_row = 1 + 1 * 2
+        pcode = mon.peek(cell_addr(c, road_row, road_col))[0]
+        want_road = z1["screen"][road_row * 40 + road_col]
+        check("path_tile", pcode == want_road and pcode != 32,
+              "code=%d want=%d" % (pcode, want_road))
         plate = mon.peek(cell_addr(c, lesson["row"], lesson["col"]))[0]
-        check("stop_plate", plate == glyphs.PLATE_1, "code=%d" % plate)
+        want_plate = z1["screen"][lesson["row"] * 40 + lesson["col"]]
+        check("stop_plate", plate == want_plate and plate != 32,
+              "code=%d want=%d" % (plate, want_plate))
         open_ink = mon.peek(
             c["COLORRAM"] + lesson["row"] * 40 + lesson["col"])[0] & 15
         lock_ink = mon.peek(
             c["COLORRAM"] + locked["row"] * 40 + locked["col"])[0] & 15
-        check("stop_open", open_ink == 7 and lock_ink == c["COL_LOCKED"],
+        check("stop_open",
+              open_ink == c["COL_OPEN"] and lock_ink == c["COL_LOCKED"],
               "open=%d locked=%d" % (open_ink, lock_ink))
 
-        # Start's left edge is the tunnel. Its right edge is lesson 1.
+        # Stand on the locked lesson without walking there. BACK saves
+        # map_node, and Start on the menu draws that stop's status.
+        mon.poke_many([
+            (lab["map_node"], _lock_i),
+            (lab["prog_node"], _lock_i),
+        ])
+        tap(mon, lab, by_name["stop"])
+        tap(mon, lab, by_name["return"])
+        locked_bar = bytes(mon.peek(cell_addr(c, 24, 2), 20))
+        locked_text = lesson_bar(c, 2, 0, False)
+        check("status_locked",
+              mon.peek(lab["map_node"])[0] == _lock_i
+              and locked_bar[:len(locked_text)] == locked_text
+              and b"RETURN" not in locked_bar,
+              "node=%d %r" % (mon.peek(lab["map_node"])[0], locked_bar))
+        mon.poke_many([
+            (lab["map_node"], z1["start"]),
+            (lab["prog_node"], z1["start"]),
+        ])
+        tap(mon, lab, by_name["stop"])
+        tap(mon, lab, by_name["return"])
+
+        # The tunnel is one neighbour of the start, lesson 1 another.
         # Both cursor directions have to move the traveller.
-        sideways = by_name["clr"]
-        tap(mon, lab, sideways, shift=1)
+        key, shift = edge_key(z1, z1["start"], _tun_i)
+        tap(mon, lab, by_name[key], shift=shift)
         got = wait_node(mon, lab, _tun_i)
         check("walk_left", got == _tun_i, "node=%s" % got)
-        tap(mon, lab, sideways)
+        key, shift = edge_key(z1, _tun_i, z1["start"])
+        tap(mon, lab, by_name[key], shift=shift)
         got = wait_node(mon, lab, z1["start"])
         check("walk_right", got == z1["start"], "node=%s" % got)
-        tap(mon, lab, sideways)
+        key, shift = edge_key(z1, z1["start"], lesson_i)
+        tap(mon, lab, by_name[key], shift=shift)
         got = wait_node(mon, lab, lesson_i)
-        check("walk_lesson", got == lesson_i, "node=%s" % got)
+        lx, ly, lhi = trav_pos(c, lesson)
+        open_bar = bytes(mon.peek(cell_addr(c, 24, 2), 32))
+        open_text = lesson_bar(c, 1, 0, True)
+        check("walk_lesson",
+              got == lesson_i
+              and mon.peek(0xD002)[0] == lx
+              and mon.peek(0xD003)[0] == ly
+              and (mon.peek(0xD010)[0] & 2) == lhi
+              and open_bar[:len(open_text)] == open_text,
+              "node=%s sprite %d,%d bar=%r" % (
+                  got, mon.peek(0xD002)[0], mon.peek(0xD003)[0], open_bar))
         tap(mon, lab, by_name["return"])
         title = peek_chars(mon, cell_addr(c, c["TITLE_ROW"], c["TITLE_NAME_COL"]), 8)
         les_hint = peek_chars(mon, cell_addr(
@@ -1466,9 +1569,14 @@ def main():
         check("lesson_screen",
               mon.peek(lab["screen_id"])[0] == c["SCR_LESSON"]
               and vic_color(mon, 0xD021) == c["BG"]
-              and title == b"LESSON 1",
-              "id=%d bg=%d %r" % (
-                  mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021), title))
+              and title == b"LESSON 1"
+              and (mon.peek(0xD018)[0] & 0xFE) == c["D018_VALUE"]
+              and (mon.peek(0xD01C)[0] & 2) == 0
+              and vic_color(mon, 0xD028) == c["COL_TRAV"],
+              "id=%d bg=%d %r d018=%02x d01c=%02x d028=%d" % (
+                  mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021), title,
+                  mon.peek(0xD018)[0], mon.peek(0xD01C)[0],
+                  vic_color(mon, 0xD028)))
         hud = peek_chars(mon, cell_addr(c, c["HUD_ROW"], 0), 30)
         check("hud_row",
               hud == b"TIME 0:00   WPM   0   ACC 100%",
@@ -1559,10 +1667,11 @@ def main():
         check("lesson_back_map",
               mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
               and vic_color(mon, 0xD021) == z1["bg"]
-              and mon.peek(lab["prog_passed"])[0] == 0,
-              "id=%d bg=%d passed=%d" % (
+              and mon.peek(lab["prog_passed"])[0] == 0
+              and (mon.peek(0xD018)[0] & 0xFE) == c["MAP_D018"],
+              "id=%d bg=%d passed=%d d018=%02x" % (
                   mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021),
-                  mon.peek(lab["prog_passed"])[0]))
+                  mon.peek(lab["prog_passed"])[0], mon.peek(0xD018)[0]))
         tap(mon, lab, by_name["stop"])
         tap(mon, lab, by_name["cud"])
         tap(mon, lab, by_name["return"])
@@ -1685,19 +1794,18 @@ def main():
         typed_png = os.path.join(shots, "04_typed.png")
         check("shot_typed", shot(mon, typed_png), typed_png)
         tap(mon, lab, by_name["return"])
-        star_at = c["SCREEN"] + lesson["row"] * 40 + lesson["col"] + 1
-        stars = mon.peek(star_at, 3)
         passed_ink = mon.peek(
             c["COLORRAM"] + lesson["row"] * 40 + lesson["col"])[0] & 15
+        passed_bar = bytes(mon.peek(cell_addr(c, 24, 2), 32))
+        passed_text = lesson_bar(c, 1, stars_n, True)
         check("pass_stars",
               mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
               and mon.peek(lab["prog_passed"])[0] == 1
               and stars_n >= 1
-              and bytes(stars[:stars_n]) == bytes([c["STAR_CH"]] * stars_n)
-              and (stars_n == 3 or stars[stars_n] != c["STAR_CH"])
+              and passed_bar[:len(passed_text)] == passed_text
               and passed_ink == c["COL_PASSED"],
-              "passed=%d stars=%s ink=%d" % (
-                  mon.peek(lab["prog_passed"])[0], list(stars), passed_ink))
+              "passed=%d ink=%d bar=%r" % (
+                  mon.peek(lab["prog_passed"])[0], passed_ink, passed_bar))
 
         tx = tunnel["col"] * 8 + 4
         ty = tunnel["row"] * 8 + 4
@@ -1731,22 +1839,26 @@ def main():
         sx = mon.peek(0xD002)[0]
         sy = mon.peek(0xD003)[0]
         sh = mon.peek(0xD010)[0]
-        want_x = (z2_start["col"] * 8 + c["SPRITE_X0"]) & 255
-        want_y = z2_start["row"] * 8 + c["SPRITE_Y0"]
+        want_x, want_y, want_hi = trav_pos(c, z2_start)
+        chr2 = bytes(mon.peek(c["MAP_FONT"], 2048))
         check("zone2",
               mon.peek(lab["prog_zone"])[0] == 2
               and mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
               and vic_color(mon, 0xD021) == z2["bg"]
               and ridge == z2["name"].encode()
               and mon.peek(lab["map_node"])[0] == z2_start_i
-              and sx == want_x and sy == want_y and (sh & 2) == 2,
-              "zone=%d id=%d bg=%d %r node=%d sprite %d,%d hi=%02x" % (
+              and sx == want_x and sy == want_y and (sh & 2) == want_hi
+              and (mon.peek(0xD018)[0] & 0xFE) == c["MAP_D018"]
+              and chr2 == z2["charset"],
+              "zone=%d id=%d bg=%d %r node=%d sprite %d,%d hi=%02x "
+              "d018=%02x chr=%s" % (
                   mon.peek(lab["prog_zone"])[0], mon.peek(lab["screen_id"])[0],
                   vic_color(mon, 0xD021), ridge, mon.peek(lab["map_node"])[0],
-                  sx, sy, sh))
+                  sx, sy, sh, mon.peek(0xD018)[0], chr2 == z2["charset"]))
         check("shot_zone2", shot(mon, os.path.join(shots, "07_zone2.png")))
 
-        tap(mon, lab, by_name["clr"])
+        key, shift = edge_key(z2, z2_start_i, z2_tun_i)
+        tap(mon, lab, by_name[key], shift=shift)
         got = wait_node(mon, lab, z2_tun_i)
         check("walk_tunnel2", got == z2_tun_i, "node=%s" % got)
         tap(mon, lab, by_name["return"])

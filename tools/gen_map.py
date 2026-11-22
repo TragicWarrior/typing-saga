@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Build a zone map into the binary load_module unpacks at MAP_BASE.
 
-maps/zoneN.txt is grass, water, trees, rocks, a path, and nodes.
-The binary is a 16-byte header, a 1000-byte screen, a 1000-byte
-colour RAM image, then one 18-byte record per node, a route blob,
-and the lesson text for this zone. Header bytes 10 and 11 point at
-that text. The lessons are only needed while the zone is resident.
+maps/zoneN.txt is a 19x11 metatile layout. The binary is a 16-byte
+header, a 1000-byte screen, a 1000-byte colour RAM image, then one
+18-byte record per node, a route blob, and the lesson text. The
+charset is a separate 2 KB file, src/gen/zoneN.chr.
+
+A node is stored as the top-left screen cell of its metatile. One
+route step is one metatile, which is a 16-pixel walk.
 """
 
 import os
@@ -15,7 +17,7 @@ from collections import deque
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import gen_lessons
-import glyphs
+import gen_mapart
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAP_BASE = 0x6000
@@ -29,108 +31,127 @@ GATE = 3
 TUNNEL = 4
 START = 5
 
+# North, south, west, east. Same order as DIR_UP .. DIR_RIGHT.
 DELTAS = ((0, -1), (0, 1), (-1, 0), (1, 0))
 
-TILE = {
-    ",": (glyphs.TILE_GRASS, 5 | 8),
-    "~": (glyphs.TILE_WATER, 6 | 8),
-    "^": (glyphs.TILE_TREE, 5 | 8),
-    "o": (glyphs.TILE_ROCK, 7 | 8),
-    # Ink is unused: the specks are multicolor 1 and 2, not a white square.
-    ".": (glyphs.TILE_PATH, 9 | 8),
-}
-
-MARK = {
-    "1": (glyphs.PLATE_1, 7),
-    "2": (glyphs.PLATE_2, 7),
-    "3": (glyphs.PLATE_3, 7),
-    "4": (glyphs.PLATE_4, 7),
-    "5": (glyphs.PLATE_5, 7),
-    "G": (glyphs.ICON_GAME, 3),
-    "X": (glyphs.ICON_GATE, 1),
-    "W": (glyphs.ICON_TUNNEL, 4),
-    "S": (glyphs.ICON_START, 1),
-}
+COLOUR_KEYS = (
+    "ground", "tuft", "bush", "tree", "flowers", "hill", "water",
+    "road", "fort", "cave", "panel", "start", "game", "passed",
+)
 
 
 def parse(path):
-    """Return name, palette, and a list of 40-character rows."""
-    bg, mc1, mc2 = 0, 15, 11
+    """Return name, palette, style, colour classes, and 19x11 rows."""
     name = "ZONE"
+    d021, d022, d023 = 0, 0, 1
+    style = "meadow"
+    colours = {}
     rows = []
+    layout = False
     for raw in open(path):
         line = raw.rstrip("\n")
         if not line or line.startswith("#"):
             continue
-        if line.startswith("bg "):
-            bg = int(line.split()[1])
+        if line == "layout":
+            layout = True
             continue
-        if line.startswith("mc1 "):
-            mc1 = int(line.split()[1])
-            continue
-        if line.startswith("mc2 "):
-            mc2 = int(line.split()[1])
+        if layout:
+            if len(line) != gen_mapart.GRID_W:
+                raise SystemExit("%s row is %d wide" % (path, len(line)))
+            rows.append(line)
             continue
         if line.startswith("name "):
             name = line[5:].strip()
             continue
-        if len(line) > 40:
-            raise SystemExit("%s row longer than 40: %r" % (path, line))
-        rows.append(line.ljust(40, ","))
-    if len(rows) > 23:
+        parts = line.split()
+        key = parts[0]
+        if key == "d021":
+            d021 = int(parts[1])
+        elif key == "d022":
+            d022 = int(parts[1])
+        elif key == "d023":
+            d023 = int(parts[1])
+        elif key == "style":
+            style = parts[1]
+        elif key == "col" and len(parts) == 3:
+            colours[parts[1]] = int(parts[2])
+        else:
+            raise SystemExit("%s bad header %r" % (path, line))
+    if len(rows) != gen_mapart.GRID_H:
         raise SystemExit("%s has %d rows" % (path, len(rows)))
-    while len(rows) < 23:
-        rows.append("," * 40)
-    return name, bg, mc1, mc2, rows
+    missing = [key for key in COLOUR_KEYS if key not in colours]
+    if missing:
+        raise SystemExit("%s missing %s" % (path, ", ".join(missing)))
+    return name, d021, d022, d023, style, colours, rows
+
+
+def _add_node(nodes, at, kind, gx, gy, number=0):
+    at[(gx, gy)] = len(nodes)
+    nodes.append({
+        "type": kind,
+        "gx": gx,
+        "gy": gy,
+        "col": gen_mapart.MAP_X + gx * 2,
+        "row": gen_mapart.MAP_Y + gy * 2,
+        "number": number,
+        "pass": NONE,
+        "n": [NONE, NONE, NONE, NONE],
+        "off": [0, 0, 0, 0],
+        "ln": [0, 0, 0, 0],
+    })
 
 
 def _nodes_of(rows):
+    """Lessons, game, tunnel, start, and the top-left cell of the gate."""
     nodes = []
     at = {}
-    for r, row in enumerate(rows):
-        for c, ch in enumerate(row):
-            kind = None
-            number = 0
-            if ch in "123456789":
-                kind = LESSON
-                number = int(ch)
-            elif ch == "G":
-                kind = GAME
-            elif ch == "X":
-                kind = GATE
-            elif ch == "W":
-                kind = TUNNEL
-            elif ch == "S":
-                kind = START
-            elif ch not in TILE:
-                raise SystemExit("bad cell %r" % ch)
-            if kind is None:
+    covered = set()
+    for gy, row in enumerate(rows):
+        for gx, ch in enumerate(row):
+            if (gx, gy) in covered:
                 continue
-            at[(c, r)] = len(nodes)
-            nodes.append({
-                "type": kind, "col": c, "row": r + 1, "number": number,
-                "pass": NONE, "n": [NONE, NONE, NONE, NONE],
-                "off": [0, 0, 0, 0], "ln": [0, 0, 0, 0],
-            })
+            if ch == "X":
+                block = ((0, 0), (1, 0), (0, 1), (1, 1))
+                if any(gy + dy >= len(rows) or gx + dx >= len(row)
+                       or rows[gy + dy][gx + dx] != "X" for dx, dy in block):
+                    raise SystemExit("gate at %d,%d is not a 2x2" % (gx, gy))
+                for dx, dy in block:
+                    covered.add((gx + dx, gy + dy))
+                _add_node(nodes, at, GATE, gx, gy)
+            elif ch in "123456789":
+                _add_node(nodes, at, LESSON, gx, gy, int(ch))
+            elif ch == "G":
+                _add_node(nodes, at, GAME, gx, gy)
+            elif ch == "U":
+                _add_node(nodes, at, TUNNEL, gx, gy)
+            elif ch == "S":
+                _add_node(nodes, at, START, gx, gy)
+            elif ch not in ". ,BTFHW=+":
+                raise SystemExit("bad metatile %r" % ch)
     return nodes, at
 
 
-def _walkable(rows, c, r):
-    if r < 0 or c < 0 or r >= len(rows) or c >= 40:
+def _walkable(rows, gx, gy, at):
+    if gy < 0 or gx < 0 or gy >= len(rows) or gx >= len(rows[0]):
         return False
-    return rows[r][c] == "."
+    ch = rows[gy][gx]
+    if ch in "=+":
+        return True
+    # Only the cell beside the gate, on its row, is corridor. The
+    # cells under the gate are the tower wall, not a way around it.
+    return ch == "X" and (gx, gy) not in at and (gx - 1, gy) in at
 
 
 def _route_from(rows, at, src, direction):
     """Closest node reached by leaving src in this direction."""
-    sc, sr = src
-    dc, dr = DELTAS[direction]
-    start = (sc + dc, sr + dr)
-    if start[0] < 0 or start[1] < 0 or start[0] >= 40 or start[1] >= len(rows):
+    gx, gy = src
+    dc, dy = DELTAS[direction]
+    start = (gx + dc, gy + dy)
+    if start[0] < 0 or start[1] < 0 or start[0] >= len(rows[0]) or start[1] >= len(rows):
         return None
     if start in at:
         return at[start], [start]
-    if not _walkable(rows, start[0], start[1]):
+    if not _walkable(rows, start[0], start[1], at):
         return None
     prev = {start: None}
     queue = deque([start])
@@ -146,21 +167,20 @@ def _route_from(rows, at, src, direction):
             return at[(c, r)], route
         for ndc, ndr in DELTAS:
             nxt = (c + ndc, r + ndr)
-            if nxt == (sc, sr) or nxt in prev:
+            if nxt == (gx, gy) or nxt in prev:
                 continue
-            if nxt in at or _walkable(rows, nxt[0], nxt[1]):
+            if nxt in at or _walkable(rows, nxt[0], nxt[1], at):
                 prev[nxt] = (c, r)
                 queue.append(nxt)
     return None
 
 
 def build(path):
-    name, bg, mc1, mc2, rows = parse(path)
+    name, d021, d022, d023, style, colours, rows = parse(path)
     nodes, at = _nodes_of(rows)
     routes = []
-    for src_i, node in enumerate(nodes):
-        # File row is screen row - 1. Search uses file coordinates.
-        src = (node["col"], node["row"] - 1)
+    for node in nodes:
+        src = (node["gx"], node["gy"])
         for d in range(4):
             found = _route_from(rows, at, src, d)
             if not found:
@@ -171,55 +191,35 @@ def build(path):
             node["ln"][d] = len(route)
             if node["off"][d] > 255 or node["ln"][d] > 255:
                 raise SystemExit("route index does not fit one byte")
-            # Route cells are file rows. Screen row is file row + 1.
-            for c, r in route:
-                routes.append((c, r + 1))
+            for gx, gy in route:
+                routes.append((
+                    gen_mapart.MAP_X + gx * 2,
+                    gen_mapart.MAP_Y + gy * 2,
+                ))
     lessons = sorted(
         (n for n in nodes if n["type"] == LESSON), key=lambda n: n["number"])
     order = lessons + [n for n in nodes if n["type"] == GAME]
     order += [n for n in nodes if n["type"] == GATE]
     for i, node in enumerate(order):
         node["pass"] = i
-    screen = [0] * 1000
-    color = [0] * 1000
-    title = name
-    col0 = max(0, (40 - len(title)) // 2)
-    for i, ch in enumerate(title):
-        screen[col0 + i] = ord(ch)
-        color[col0 + i] = 1
-    hint = "CRSR MOVES  RETURN  RUN/STOP = BACK"
-    for i, ch in enumerate(hint):
-        screen[24 * 40 + 1 + i] = ord(ch)
-        color[24 * 40 + 1 + i] = 3
-    for r, row in enumerate(rows):
-        for c, ch in enumerate(row):
-            off = (r + 1) * 40 + c
-            if ch in TILE:
-                screen[off], color[off] = TILE[ch]
-            elif ch in MARK:
-                screen[off], color[off] = MARK[ch]
-    # Stars are drawn in the three cells to the right of a stop.
-    for node in nodes:
-        if node["type"] not in (LESSON, GAME, GATE):
-            continue
-        for step in (1, 2, 3):
-            c = node["col"] + step
-            if c >= 40 or (c, node["row"] - 1) in at:
-                continue
-            off = node["row"] * 40 + c
-            screen[off] = glyphs.TILE_GRASS
-            color[off] = 5 | 8
+    px, ccol = gen_mapart.build(rows, colours, style)
+    # Row 24 stays a blank black bar. The game draws the stop's status.
+    texts = gen_mapart.bars(name, "")
+    screen, color, charset, total, mc = gen_mapart.encode(px, ccol, texts)
     start = next(i for i, n in enumerate(nodes) if n["type"] == START)
     zone_id = 1 if "zone1" in os.path.basename(path) else 2
     return {
-        "name": name, "bg": bg, "mc1": mc1, "mc2": mc2, "zone": zone_id,
+        "name": name, "bg": d021, "mc1": d022, "mc2": d023, "zone": zone_id,
+        "style": style, "colours": colours,
         "nodes": nodes, "routes": routes, "screen": screen, "color": color,
+        "charset": charset, "chars": total, "mc": mc,
+        "text": len(gen_mapart.TEXT_CODES),
         "start": start, "stops": len(order), "rows": rows,
     }
 
 
 def pack(built):
-    """Bytes unpacked at MAP_BASE."""
+    """Bytes unpacked at MAP_BASE. The charset is not in this image."""
     nodes = built["nodes"]
     hdr = bytearray(HDR)
     hdr[0] = built["zone"]
@@ -254,7 +254,7 @@ def pack(built):
         blob.append(c)
         blob.append(r)
     data = bytes(hdr) + bytes(built["screen"]) + bytes(built["color"]) + body + blob + lessons
-    if len(data) > 0x1F00:
+    if len(data) > 0x1800:
         raise SystemExit("map is %d bytes" % len(data))
     return data
 
@@ -270,17 +270,13 @@ def check(built):
         raise SystemExit("need one game and one gate")
     if kinds.get(LESSON) != 5:
         raise SystemExit("need 5 lessons")
-    # Every node is reachable from the start, and each link has a reverse.
     seen = set([built["start"]])
     queue = deque([built["start"]])
     while queue:
         cur = queue.popleft()
-        for d, dest in enumerate(nodes[cur]["n"]):
+        for dest in nodes[cur]["n"]:
             if dest == NONE:
                 continue
-            # A bend can leave east and arrive heading south, so the
-            # way back is whichever direction the destination actually
-            # stores, not the compass opposite of the way out.
             backs = [i for i, nxt in enumerate(nodes[dest]["n"]) if nxt == cur]
             if not backs:
                 raise SystemExit("one-way link %d -> %d" % (cur, dest))
@@ -296,38 +292,44 @@ def check(built):
                 dirs.add(d)
     if dirs != {0, 1, 2, 3}:
         raise SystemExit("%s never turns %s" % (built["name"], sorted(dirs)))
-    stars = set()
-    for node in nodes:
-        if node["type"] not in (LESSON, GAME, GATE):
-            continue
-        if node["col"] + 3 >= 40:
-            raise SystemExit("%s stop has no room for stars" % built["name"])
-        for step in (1, 2, 3):
-            stars.add((node["col"] + step, node["row"]))
-    for col, row in built["routes"]:
-        if (col, row) in stars:
-            raise SystemExit(
-                "%s path crosses a star at %d,%d" % (built["name"], col, row))
+    if built["chars"] > 256:
+        raise SystemExit("%s uses %d characters" % (built["name"], built["chars"]))
 
 
 def main():
     gen = os.path.join(ROOT, "src", "gen")
     os.makedirs(gen, exist_ok=True)
+    built_all = []
     for name in ("zone1", "zone2"):
         path = os.path.join(ROOT, "maps", name + ".txt")
         built = build(path)
         check(built)
         data = pack(built)
-        out = os.path.join(gen, name + ".bin")
-        with open(out, "wb") as fh:
+        with open(os.path.join(gen, name + ".bin"), "wb") as fh:
             fh.write(data)
-        print("%s %s nodes=%d stops=%d bytes=%d start=%d" % (
+        with open(os.path.join(gen, name + ".chr"), "wb") as fh:
+            fh.write(built["charset"])
+        built_all.append(built)
+        print("%s %s nodes=%d stops=%d bytes=%d chars=%d mc=%d start=%d" % (
             name, built["name"], len(built["nodes"]), built["stops"],
-            len(data), built["start"]))
+            len(data), built["chars"], built["mc"], built["start"]))
         for i, node in enumerate(built["nodes"]):
             print("  %d type=%d col=%d row=%d n=%s pass=%d" % (
                 i, node["type"], node["col"], node["row"],
                 node["n"], node["pass"]))
+    if "--png" in sys.argv:
+        shot = os.path.join(ROOT, "build", "shots")
+        os.makedirs(shot, exist_ok=True)
+        for built, fname in zip(built_all, ("zone1-art.png", "zone2-art.png")):
+            regs = {
+                "d021": built["bg"], "d022": built["mc1"], "d023": built["mc2"],
+                "d025": 0, "d026": 10, "spr": 14,
+            }
+            out = os.path.join(shot, fname)
+            gen_mapart.save_png(
+                out, built["rows"], built["colours"], built["style"],
+                built["name"], regs, "START")
+            print(out)
 
 
 if __name__ == "__main__":

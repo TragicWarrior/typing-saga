@@ -1208,7 +1208,7 @@ show_result:
         lda #<res_gross
         sta clock_dig
         ldx #>res_gross
-        ldy #5
+        ldy #3
         lda #RES_GROSS_ROW
         jsr label_at
         lda sess_gross
@@ -1612,7 +1612,7 @@ key_glyph:
 gate_title:
         .byte "ZONE GATE  "
 res_gross:
-        .byte "GROSS"
+        .byte "WPM"
 res_acc:
         .byte "ACC"
 res_next:

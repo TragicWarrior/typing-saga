@@ -87,6 +87,7 @@ walk_base:      .res 1
 walk_mark:      .res 1
 walk_dest:      .res 1
 walk_goal:      .res 1
+bar_open:       .res 1
 path_n:         .res 1
 path_i:         .res 1
 path_nodes:     .res 9

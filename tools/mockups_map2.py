@@ -465,7 +465,10 @@ def unique_maps(kind):
 
 def render_one(kind, zone, font):
     path = os.path.join(ROOT, "maps", "zone%d.txt" % zone)
-    name, _bg, _mc1, _mc2, rows = gen_map.parse(path)
+    parsed = gen_map.parse(path)
+    if len(parsed) != 5:
+        raise SystemExit("mockups_map2 reads the old cell maps")
+    name, _bg, _mc1, _mc2, rows = parsed
     progress = {1: {"passed": {1, 2}, "open": 3},
                 2: {"passed": {1, 2, 3}, "open": 4}}[zone]
     board, pal, nodes = build_board(kind, zone, rows, name, progress)

@@ -12,6 +12,11 @@ meteor_open:
         lda #0
         sta walk_on
         jsr trav_off
+        jsr map_font_off
+        ; Before the cannon is placed, so it does not inherit the map's
+        ; feet offset or the multicolor sprite mode.
+        lda #SCR_GAME
+        sta screen_id
         lda #0
         ldx #MET_NSLOT * MET_WSIZE + 9
 @clr:   sta MET_BASE - 1,x
@@ -320,6 +325,9 @@ met_blast_on:
         jmp met_cannon
 
 ; met_blasts: clock_hi is how many frames just passed.
+; A blast that ends can leave the quota finished with an empty sky.
+; That has to grade now. Waiting for the next fall step never comes
+; when the step is held off.
 met_blasts:
         ldx #0
 @s:     stx draw_i
@@ -344,7 +352,7 @@ met_blasts:
         inx
         cpx #MET_NSLOT
         bne @s
-        rts
+        jmp met_maybe_end
 
 ; met_fall: every falling word moves down one cell.
 ; The slot index stays on the stack. met_paint stores the letter

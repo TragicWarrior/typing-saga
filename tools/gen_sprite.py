@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""Write the 64-byte hires sprite for the mouse pointer."""
+"""Write the hires pointer and the multicolor traveller frames."""
 
 import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import gen_mapart
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "src", "gen", "sprite.bin")
@@ -49,54 +54,26 @@ def pack(rows):
     return data
 
 
-# Two walk frames. The figure sits in the top-left cell. Legs change.
-TRAV_A = (
-    "........................",
-    "...#....................",
-    "..###...................",
-    "...#....................",
-    "..#.#...................",
-    ".#...#..................",
-    "...#....................",
-    "..#.#...................",
-    ".#...#..................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-)
-
-TRAV_B = (
-    "........................",
-    "...#....................",
-    "..###...................",
-    "...#....................",
-    "..#.#...................",
-    ".#...#..................",
-    "...#....................",
-    "...#....................",
-    "..#.#...................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-    "........................",
-)
+def pack_mc(frame):
+    """12 multicolor pixels, 2 bits each. '.' 00, 'a' 01, 'b' 10, 's' 11."""
+    lut = {".": 0, "a": 1, "b": 2, "s": 3}
+    data = bytearray()
+    for row in frame:
+        if len(row) != 12:
+            raise SystemExit("traveller row is %d" % len(row))
+        byte = 0
+        n = 0
+        for ch in row:
+            byte = (byte << 2) | lut[ch]
+            n += 1
+            if n == 4:
+                data.append(byte & 255)
+                byte = 0
+                n = 0
+    if len(data) != 63:
+        raise SystemExit("mc sprite is %d" % len(data))
+    data.append(0)
+    return data
 
 
 def main():
@@ -105,8 +82,8 @@ def main():
         fh.write(pack(ROWS))
     trav = os.path.join(os.path.dirname(OUT), "traveller.bin")
     with open(trav, "wb") as fh:
-        fh.write(pack(TRAV_A))
-        fh.write(pack(TRAV_B))
+        fh.write(pack_mc(gen_mapart.TRAVELLER[0]))
+        fh.write(pack_mc(gen_mapart.TRAVELLER[1]))
 
 
 if __name__ == "__main__":

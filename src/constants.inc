@@ -23,15 +23,19 @@
 ;   $8080-$80BF  traveller walk frame 1 (sprite 1, pointer slot 2)
 ;   $8400-$87E7  screen (1000 bytes)
 ;   $87F8-$87FF  sprite pointers. Sprite 0's pointer is $87F8.
-;   $8800-$8FFF  our 256-glyph font (2 KB)
+;   $8800-$8FFF  our 256-glyph font (2 KB), every screen except the map
 ;   $9000-$9FFF  VIC character ROM (CPU RAM if BASIC is out; not for the VIC)
+;   $A000-$A7FF  this zone's map charset. Nothing else uses it. The VIC
+;                sees RAM here. load_module unpacks z1chr / z2chr in place.
+;   $A800-$BFFF  unused
 ;   $C000-       resident loader. Later modules call load_module here.
 ;   $D800-$DBE7  colour RAM
 ;
 ; $DD00 bits 0-1 select the bank as (3 - bits). Bits = 1 is bank 2.
 ; $D018 bits 7-4 are the screen, in 1 KB steps. $10 is +$0400.
 ; Bits 3-1 are the font, in 2 KB steps (A13-A11). Bit 1 alone is +$0800.
-; $12 selects screen $8400 and font $8800. $18 would select font $A000.
+; $12 selects screen $8400 and font $8800.
+; $18 selects screen $8400 and font $A000, and only the map uses it.
 
 SCREEN          = $8400
 FONT            = $8800
@@ -205,6 +209,12 @@ MET_BACK_ROW    = 23
 MOD_MAIN        = 0
 MOD_ZONE1       = 1
 MOD_ZONE2       = 2
+MOD_CHR1        = 3
+MOD_CHR2        = 4
+
+; Map screen: font at $A000. Every other screen stores D018_VALUE.
+MAP_D018        = $18
+MAP_FONT        = $A000
 
 ; jsr here. loader.s keeps a jump at this address.
 LOAD_MODULE     = $C003
@@ -252,12 +262,24 @@ ZONE_MAPS       = 2
 WALK_EVERY      = 2
 
 ; Traveller sprite. Slot 1 is frame 0. Slot 2 is frame 1.
+; On the map the sprite is multicolor: $D025 black, $D026 light red,
+; $D028 light blue. TRAV_DX / TRAV_UP put its feet on the stop panel.
+; The meteor cannon stays hires and uses COL_TRAV.
 TRAV_DATA       = $8040
 TRAV_SLOT       = 1
+TRAV_DX         = 2
+TRAV_UP         = 10
+SPR_MC1         = 0
+SPR_MC2         = 10
 COL_TRAV        = 7
-COL_LOCKED      = 2
+COL_TRAV_MAP    = 14
+; Locked panels are black with the multicolor bit set. Colour 11 or 12
+; would clear that bit and scramble the tile. Open red and passed blue
+; keep the bit too, so only colour RAM changes as the student progresses.
+COL_LOCKED      = 8
+COL_OPEN        = 10
 COL_STAR        = 7
-COL_PASSED      = 6
+COL_PASSED      = 14
 STAR_CH         = 16
 
 ; Lesson picture title is the 11 cells of "TYPING SAGA".

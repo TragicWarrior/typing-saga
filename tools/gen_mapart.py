@@ -1,0 +1,924 @@
+#!/usr/bin/env python3
+"""Zone map art for Typing Saga.
+
+Multicolor character mode. A map cell is 4x8 MC pixels:
+'.' = $D021, 'k' = $D022, 'w' = $D023, 'c' = colour RAM 0-7 with bit 3 set.
+Text cells are hires and stored already reversed: a set bit is black
+(colour RAM 0) and a clear bit is the background, so the bars match the
+approved reference. The map is 19x11 metatiles of 2x2 cells.
+
+    python3 tools/gen_mapart.py --png
+"""
+
+import math
+import os
+import random
+import sys
+
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import glyphs  # noqa: E402  our own hires font
+
+PAL = (
+    (0x00, 0x00, 0x00), (0xFF, 0xFF, 0xFF), (0x68, 0x37, 0x2B), (0x70, 0xA4, 0xB2),
+    (0x6F, 0x3D, 0x86), (0x58, 0x8D, 0x43), (0x35, 0x28, 0x79), (0xB8, 0xC7, 0x6F),
+    (0x6F, 0x4F, 0x25), (0x43, 0x39, 0x00), (0x9A, 0x67, 0x59), (0x44, 0x44, 0x44),
+    (0x6C, 0x6C, 0x6C), (0x9A, 0xD2, 0x84), (0x6C, 0x5E, 0xB5), (0x95, 0x95, 0x95),
+)
+BLACK, WHITE, RED, CYAN, PURPLE, GREEN, BLUE, YELLOW = range(8)
+LGREEN, LRED = 13, 10
+
+MT_W, MT_H = 8, 16          # metatile in MC pixels
+GRID_W, GRID_H = 19, 11     # metatiles in the map window
+MAP_X, MAP_Y = 1, 1         # map window origin in cells
+
+
+# ---------------------------------------------------------------- helpers
+
+def blank(fill="."):
+    """An empty 8x16 metatile."""
+    return [[fill] * MT_W for _ in range(MT_H)]
+
+
+def from_rows(rows):
+    """Metatile from 16 strings of 8 symbols."""
+    assert len(rows) == MT_H, rows
+    for r in rows:
+        assert len(r) == MT_W, r
+    return [list(r) for r in rows]
+
+
+def outline(mt, body="c", ink="k"):
+    """Black edge around every body pixel (4-neighbour), inside the tile."""
+    out = [row[:] for row in mt]
+    for y in range(MT_H):
+        for x in range(MT_W):
+            if mt[y][x] != ".":
+                continue
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < MT_W and 0 <= ny < MT_H and mt[ny][nx] in body:
+                    out[y][x] = ink
+                    break
+    return out
+
+
+# ---------------------------------------------------------------- road
+
+# Road band: body columns 2..5 (vertical) and rows 4..11 (horizontal).
+def road(n, e, s, w):
+    """Road metatile joined on the given sides. Outline drawn on the fly."""
+    mt = blank()
+    for y in range(4, 12):
+        for x in range(2, 6):
+            mt[y][x] = "c"
+    if n:
+        for y in range(0, 4):
+            for x in range(2, 6):
+                mt[y][x] = "c"
+    if s:
+        for y in range(12, 16):
+            for x in range(2, 6):
+                mt[y][x] = "c"
+    if w:
+        for y in range(4, 12):
+            for x in range(0, 2):
+                mt[y][x] = "c"
+    if e:
+        for y in range(4, 12):
+            for x in range(6, 8):
+                mt[y][x] = "c"
+    mt = outline(mt)
+    # Round the outer corners of a bend: cut the outline pixel there.
+    if not n and not w:
+        mt[3][1] = "."
+    if not n and not e:
+        mt[3][6] = "."
+    if not s and not w:
+        mt[12][1] = "."
+    if not s and not e:
+        mt[12][6] = "."
+    # A couple of light pebbles on the surface.
+    for (x, y) in ((3, 6), (4, 9)):
+        if mt[y][x] == "c":
+            mt[y][x] = "w"
+    return mt
+
+
+# ---------------------------------------------------------------- panels
+
+DIGITS = {
+    "1": ["010", "110", "010", "010", "010", "010", "111"],
+    "2": ["111", "001", "001", "111", "100", "100", "111"],
+    "3": ["111", "001", "001", "011", "001", "001", "111"],
+    "4": ["101", "101", "101", "111", "001", "001", "001"],
+    "5": ["111", "100", "100", "111", "001", "001", "111"],
+    "6": ["111", "100", "100", "111", "101", "101", "111"],
+    "7": ["111", "001", "001", "010", "010", "010", "010"],
+    "8": ["111", "101", "101", "111", "101", "101", "111"],
+    "9": ["111", "101", "101", "111", "001", "001", "111"],
+}
+
+ICONS = {
+    # Meteor: a ball with a tail, for the game stop.
+    "G": ["00100", "00100", "11111", "01110", "01110", "11011", "10001"],
+    # Start: a little flag.
+    "S": ["1110", "1111", "1110", "1000", "1000", "1000", "1000"],
+}
+
+
+def panel(mark):
+    """A 2x2-cell stop panel: rounded black frame, body fill, white mark."""
+    rows = [
+        "........",
+        ".kkkkkk.",
+        "kcccccck",
+        "kcccccck",
+        "kcccccck",
+        "kcccccck",
+        "kcccccck",
+        "kcccccck",
+        "kcccccck",
+        "kcccccck",
+        "kcccccck",
+        "kcccccck",
+        "kcccccck",
+        "kcccccck",
+        ".kkkkkk.",
+        "........",
+    ]
+    mt = from_rows(rows)
+    bitmap = DIGITS.get(mark) or ICONS[mark]
+    # Mark is up to 5x7, centred in the 6-wide inside, rows 4..10.
+    x0 = 1 + (6 - len(bitmap[0])) // 2
+    for dy, line in enumerate(bitmap):
+        for dx, bit in enumerate(line):
+            if bit == "1":
+                mt[4 + dy][x0 + dx] = "w"
+    # Highlight along the top-left inside edge.
+    mt[2][1] = "w"
+    mt[3][1] = "w"
+    mt[2][2] = "w"
+    return mt
+
+
+# ---------------------------------------------------------------- scenery
+
+def bush():
+    """Round bush: one lobe, white highlight, closed right edge."""
+    rows = [
+        "........",
+        "........",
+        "...kk...",
+        "..kwck..",
+        ".kwccck.",
+        ".kccccck",
+        "kwcccccc",
+        "kccccccc",
+        "kccccccc",
+        "kccccccc",
+        ".kccccck",
+        ".kccccck",
+        "..kkkkk.",
+        "........",
+        "........",
+        "........",
+    ]
+    mt = from_rows(rows)
+    # Close the right edge so neighbouring bushes read as a row of lobes.
+    for y in range(6, 10):
+        mt[y][7] = "k"
+    return mt
+
+
+def tree():
+    """Round canopy over a short black trunk."""
+    return from_rows([
+        "..kkkk..",
+        ".kwccck.",
+        "kwccccck",
+        "kcccccck",
+        "kcwcccck",
+        "kcccccck",
+        "kcccccck",
+        ".kcccck.",
+        "..kkkk..",
+        "...kk...",
+        "...kk...",
+        "...kk...",
+        "..kkkk..",
+        "........",
+        "........",
+        "........",
+    ])
+
+
+def pine():
+    """A conifer: stacked tiers and a short trunk. Ridge maps use this for B."""
+    return from_rows([
+        "...kk...",
+        "..kwck..",
+        "..kccck.",
+        ".kccccck",
+        "..kccck.",
+        ".kccccck",
+        "kcccccck",
+        ".kcccck.",
+        "..kccck.",
+        ".kccccck",
+        "..kccck.",
+        "...kk...",
+        "...kk...",
+        "...kk...",
+        "..kkkk..",
+        "........",
+    ])
+
+
+def rock():
+    """A low boulder. Ridge maps use this for T."""
+    return from_rows([
+        "........",
+        "........",
+        "........",
+        "...kkk..",
+        "..kwcck.",
+        ".kccccck",
+        "kckcccck",
+        "kcccccck",
+        "kcccccck",
+        ".kcccck.",
+        "..kkkk..",
+        "........",
+        "........",
+        "........",
+        "........",
+        "........",
+    ])
+
+
+def flowers():
+    """A few red flowers with white centres."""
+    return from_rows([
+        "........",
+        "........",
+        ".c......",
+        "cwc.....",
+        ".c...c..",
+        ".k..cwc.",
+        ".k...c..",
+        ".....k..",
+        "........",
+        "..c.....",
+        ".cwc....",
+        "..c...c.",
+        "..k..cwc",
+        "......c.",
+        "......k.",
+        "........",
+    ])
+
+
+def tuft(seed):
+    """Plain ground with one or two grass tufts."""
+    mt = blank()
+    rnd = random.Random(seed)
+    for _ in range(rnd.choice((1, 1, 2))):
+        x = rnd.randrange(1, 6)
+        y = rnd.randrange(2, 13)
+        mt[y][x] = "c"
+        mt[y][x + 1] = "c"
+        mt[y - 1][x] = "c"
+    return mt
+
+
+def big_hill():
+    """2x2-metatile hill (16x32 MC px): round top, white shine, dark base."""
+    w, h = 16, 32
+    px = [["."] * w for _ in range(h)]
+    cx, top = 7.5, 3
+    for y in range(h):
+        for x in range(w):
+            # Rounded dome that widens to the full width at the base.
+            t = (y - top) / (h - top - 2)
+            if y < top or y > h - 3:
+                continue
+            half = 7.8 * math.sqrt(max(0.0, min(1.0, t * 1.6)))
+            if abs(x - cx) <= half:
+                px[y][x] = "c"
+    # Outline.
+    out = [row[:] for row in px]
+    for y in range(h):
+        for x in range(w):
+            if px[y][x] != ".":
+                continue
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < w and 0 <= ny < h and px[ny][nx] == "c":
+                    out[y][x] = "k"
+                    break
+    # Shine: a short curved streak on the upper left.
+    for (x, y) in ((5, 7), (4, 8), (4, 9), (3, 10), (3, 11), (6, 6)):
+        if out[y][x] == "c":
+            out[y][x] = "w"
+    # Two dark bands of texture.
+    for (x, y) in ((9, 14), (10, 14), (11, 15), (7, 21), (8, 21), (12, 22), (4, 25), (5, 25)):
+        if out[y][x] == "c":
+            out[y][x] = "k"
+    return _split4(out)
+
+
+def fort():
+    """2x2-metatile fort. Two towers, a wall, and a gate arch.
+
+    Top padding is two rows. The base wall is repeated so the fort
+    fills more of the block than the first reference drawing.
+    """
+    rows = [
+        "k.k.k......k.k.k",
+        "kkkkk......kkkkk",
+        "kcccck....kcccck",
+        "kwccck....kwccck",
+        "kckcck....kckcck",
+        "kcccckkkkkkcccck",
+        "kcccccccccccccck",
+        "kwccckccckcccck.",
+        "kckkkkkkkkkkkkck",
+        "kcccckcccckcccck",
+        "kcckcccckkccckck",
+        "kccccccckkccccck",
+        "kkkkkkkkkkkkkkkk",
+        "kcckccckkkkcccck",
+        "kcccckkkkkkkccck",
+        "kckcckkkkkkkckck",
+        "kccccckkkkkcccck",
+        "kccckckkkkkcckck",
+        "kckccckkkkkcccck",
+        "kcccckkkkkkkccck",
+        "kccckkkkkkkkkcck",
+        "kkkkkkkkkkkkkkkk",
+    ]
+    rows = [r.ljust(16, ".") for r in rows]
+    # Four extra courses of wall, then a short footing.
+    rows.append("kcccckkkkkkkccck")
+    rows.append("kccckkkkkkkkkcck")
+    rows.append("kkkkkkkkkkkkkkkk")
+    rows.append("kkkkkkkkkkkkkkkk")
+    px = [list(r) for r in rows]
+    px = [["."] * 16 for _ in range(2)] + px
+    px = px[:32]
+    while len(px) < 32:
+        px.append(["."] * 16)
+    return _split4(px)
+
+
+def _outline_block(px):
+    """Black edge around every body pixel of a 16x32 picture."""
+    h = len(px)
+    w = len(px[0])
+    out = [row[:] for row in px]
+    for y in range(h):
+        for x in range(w):
+            if px[y][x] != ".":
+                continue
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < w and 0 <= ny < h and px[ny][nx] in "cw":
+                    out[y][x] = "k"
+                    break
+    return out
+
+
+def peak():
+    """2x2 snowy peak. Body is the cell colour, snow is $D023."""
+    w, h = 16, 32
+    px = [["."] * w for _ in range(h)]
+    for y in range(4, 30):
+        t = (y - 4) / 25.0
+        half = 1.2 + t * 6.6
+        for x in range(w):
+            if abs(x - 7.5) <= half:
+                px[y][x] = "c"
+    for y in range(4, 14):
+        for x in range(w):
+            if px[y][x] == "c" and y < 9 + (x % 3):
+                px[y][x] = "w"
+    return _split4(_outline_block(px))
+
+
+def tower():
+    """2x2 watchtower: one shaft, crenellations, a dark door."""
+    px = [["."] * 16 for _ in range(32)]
+    for y in range(8, 30):
+        for x in range(5, 11):
+            px[y][x] = "c"
+    for x in (5, 6, 9, 10):
+        for y in range(4, 8):
+            px[y][x] = "c"
+    for y in range(23, 30):
+        px[y][7] = "k"
+        px[y][8] = "k"
+    for y in (12, 16, 20):
+        px[y][7] = "k"
+        px[y][8] = "k"
+    for y in range(8, 30):
+        if px[y][5] == "c":
+            px[y][5] = "w"
+    return _split4(_outline_block(px))
+
+
+def cave():
+    """1 metatile: a rock mound with a black opening (the tunnel)."""
+    return from_rows([
+        "........",
+        "..kkkk..",
+        ".kwccck.",
+        "kwcccwck",
+        "kcwccccc",
+        "kcckkccc",
+        "kckkkkck",
+        "ckkkkkkc",
+        "ckkkkkkc",
+        "ckkkkkkc",
+        "ckkkkkkc",
+        "ckkkkkkc",
+        "kkkkkkkk",
+        "........",
+        "........",
+        "........",
+    ])
+
+
+def water_tiles(mask):
+    """Pond metatiles from a set of (gx, gy). Rounded shore, wave dashes."""
+    tiles = {}
+    w = GRID_W * MT_W
+    h = GRID_H * MT_H
+    inside = set()
+    for (gx, gy) in mask:
+        for y in range(MT_H):
+            for x in range(MT_W):
+                inside.add((gx * MT_W + x, gy * MT_H + y))
+    xs = [p[0] for p in inside]
+    ys = [p[1] for p in inside]
+    cx = (min(xs) + max(xs)) / 2.0
+    cy = (min(ys) + max(ys)) / 2.0
+    # A slightly larger ellipse and a smaller wobble. The old radii
+    # clipped the rightmost column and left a notch in the shore.
+    rx = (max(xs) - min(xs)) / 2.0 - 0.15
+    ry = (max(ys) - min(ys)) / 2.0 - 0.35
+    if rx < 1.0:
+        rx = 1.0
+    if ry < 1.0:
+        ry = 1.0
+    body = set()
+    for (x, y) in inside:
+        a = math.atan2((y - cy) / ry, (x - cx) / rx)
+        r = 1.0 + 0.03 * math.sin(3 * a) + 0.02 * math.cos(5 * a)
+        if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= r * r * 0.98:
+            body.add((x, y))
+    for (gx, gy) in mask:
+        mt = blank()
+        for y in range(MT_H):
+            for x in range(MT_W):
+                X, Y = gx * MT_W + x, gy * MT_H + y
+                if (X, Y) in body:
+                    mt[y][x] = "c"
+                else:
+                    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                        if (X + dx, Y + dy) in body:
+                            mt[y][x] = "k"
+                            break
+        # Waves: short white dashes on a diagonal lattice.
+        for y in range(MT_H):
+            for x in range(MT_W):
+                X, Y = gx * MT_W + x, gy * MT_H + y
+                if (Y % 6 == 2 and (X + Y // 6 * 3) % 8 in (0, 1)) and mt[y][x] == "c":
+                    if all((X + dx, Y) in body for dx in (-1, 2)):
+                        mt[y][x] = "w"
+        tiles[(gx, gy)] = mt
+    return tiles
+
+
+def _split4(px):
+    """Split a 16x32 picture into four 8x16 metatiles (TL, TR, BL, BR)."""
+    tl = [row[0:8] for row in px[0:16]]
+    tr = [row[8:16] for row in px[0:16]]
+    bl = [row[0:8] for row in px[16:32]]
+    br = [row[8:16] for row in px[16:32]]
+    return tl, tr, bl, br
+
+
+# ---------------------------------------------------------------- layout
+
+LAYOUT = [
+    # 19 metatiles wide. See LEGEND.
+    "BBB.T,.TT...HH.TTBB",
+    "B.S==1===2..HH.,T.B",
+    "T,=..,...=.,..BB...",
+    "B.U.WWWW.=.T......T",
+    "...WWWWWW3====G.HH.",
+    ",.FWWWWWW,..T.=.HH.",
+    "B..WWWWW..F...=..F.",
+    "BB..4=========+.BBT",
+    "T.,.=.TT.,..F.....B",
+    "..F.5=====XX.HH.,.B",
+    "BBBB.,F...XX.HH.BBB",
+]
+
+LEGEND = {
+    ".": "ground", ",": "tuft", "B": "bush", "T": "tree", "F": "flowers",
+    "H": "hill", "W": "water", "=": "road", "+": "road", "X": "fort",
+    "U": "cave", "S": "start", "G": "game",
+}
+
+ROADLIKE = set("=+123456789SGUX")
+
+# Cell colours (colour RAM, 0-7) per thing for zone 1.
+CELL = {
+    "ground": GREEN, "tuft": GREEN, "bush": GREEN, "tree": GREEN,
+    "flowers": RED, "hill": GREEN, "water": BLUE, "road": YELLOW,
+    "fort": RED, "cave": PURPLE, "panel": RED, "start": RED, "game": PURPLE,
+    "passed": BLUE,
+}
+
+
+def _need(colours, key):
+    if key not in colours:
+        raise SystemExit("map is missing col %s" % key)
+    return colours[key]
+
+
+def build(layout, colours, style):
+    """Return (pixels 160x200 of symbols, cell colours 40x25).
+
+    style meadow uses bush, tree, hill, and fort.
+    style ridge uses pine, rock, peak, and tower for the same letters.
+    Panels are baked in their open colours. Progress only rewrites colour RAM.
+    """
+    W, H = 160, 200
+    px = [["."] * W for _ in range(H)]
+    ground = _need(colours, "ground")
+    ccol = [[ground] * 40 for _ in range(25)]
+    grid = [list(r) for r in layout]
+    if len(grid) != GRID_H or any(len(r) != GRID_W for r in grid):
+        raise SystemExit("layout is not %dx%d" % (GRID_W, GRID_H))
+    if style == "ridge":
+        small = {"B": pine, "T": rock, "F": flowers}
+        big = {"H": peak(), "X": tower()}
+    elif style == "meadow":
+        small = {"B": bush, "T": tree, "F": flowers}
+        big = {"H": big_hill(), "X": fort()}
+    else:
+        raise SystemExit("unknown style %s" % style)
+
+    def stamp(gx, gy, mt, col):
+        ox = (MAP_X * 4) + gx * MT_W
+        oy = (MAP_Y * 8) + gy * MT_H
+        for y in range(MT_H):
+            for x in range(MT_W):
+                px[oy + y][ox + x] = mt[y][x]
+        cx = MAP_X + gx * 2
+        cy = MAP_Y + gy * 2
+        for dy in range(2):
+            for dx in range(2):
+                ccol[cy + dy][cx + dx] = col
+
+    def at(gx, gy):
+        if 0 <= gx < GRID_W and 0 <= gy < GRID_H:
+            return grid[gy][gx]
+        return " "
+
+    water = {(x, y) for y in range(GRID_H) for x in range(GRID_W) if grid[y][x] == "W"}
+    wt = water_tiles(water) if water else {}
+    done = set()
+    for gy in range(GRID_H):
+        for gx in range(GRID_W):
+            ch = grid[gy][gx]
+            if (gx, gy) in done:
+                continue
+            if ch == ".":
+                stamp(gx, gy, blank(), ground)
+            elif ch == ",":
+                stamp(gx, gy, tuft(gx * 31 + gy), _need(colours, "tuft"))
+            elif ch in small:
+                key = {"B": "bush", "T": "tree", "F": "flowers"}[ch]
+                stamp(gx, gy, small[ch](), _need(colours, key))
+            elif ch == "W":
+                stamp(gx, gy, wt[(gx, gy)], _need(colours, "water"))
+            elif ch in "=+":
+                n = at(gx, gy - 1) in ROADLIKE
+                s = at(gx, gy + 1) in ROADLIKE
+                w = at(gx - 1, gy) in ROADLIKE
+                e = at(gx + 1, gy) in ROADLIKE
+                stamp(gx, gy, road(n, e, s, w), _need(colours, "road"))
+            elif ch in "123456789":
+                stamp(gx, gy, panel(ch), _need(colours, "panel"))
+            elif ch == "G":
+                stamp(gx, gy, panel("G"), _need(colours, "game"))
+            elif ch == "S":
+                stamp(gx, gy, panel("S"), _need(colours, "start"))
+            elif ch == "U":
+                stamp(gx, gy, cave(), _need(colours, "cave"))
+            elif ch in "HX":
+                parts = big[ch]
+                key = "hill" if ch == "H" else "fort"
+                col = _need(colours, key)
+                for i, (dx, dy) in enumerate(((0, 0), (1, 0), (0, 1), (1, 1))):
+                    if gx + dx >= GRID_W or gy + dy >= GRID_H:
+                        raise SystemExit("%s at %d,%d falls off the map" % (ch, gx, gy))
+                    if grid[gy + dy][gx + dx] != ch:
+                        raise SystemExit("%s at %d,%d is not a 2x2" % (ch, gx, gy))
+                    stamp(gx + dx, gy + dy, parts[i], col)
+                    done.add((gx + dx, gy + dy))
+            else:
+                raise SystemExit("bad metatile %r" % ch)
+    return px, ccol
+
+
+# ---------------------------------------------------------------- sprite
+
+TRAVELLER = [
+    # 12 MC pixels wide, 21 rows. a = $D025 black, b = $D026 skin, s = own.
+    # Facing right: cap with a brim, one eye, a pack on the back.
+    [
+        "............",
+        "............",
+        "....aaaa....",
+        "...assssa...",
+        "..assssssa..",
+        "..aaaaaaaaa.",
+        "..abbbbba...",
+        "..abbbabba..",
+        "..abbbbbba..",
+        "...abbbba...",
+        "..aaassaa...",
+        ".aassssssa..",
+        ".asassssba..",
+        ".asasssba...",
+        ".aaassssa...",
+        "...assssa...",
+        "...aaaaaa...",
+        "...asa.asa..",
+        "...asa.asa..",
+        "..aaaa.aaaa.",
+        "............",
+    ],
+    [
+        "............",
+        "............",
+        "....aaaa....",
+        "...assssa...",
+        "..assssssa..",
+        "..aaaaaaaaa.",
+        "..abbbbba...",
+        "..abbbabba..",
+        "..abbbbbba..",
+        "...abbbba...",
+        "..aaassaa...",
+        ".aassssssa..",
+        ".asassssba..",
+        ".asasssba...",
+        ".aaassssa...",
+        "...assssa...",
+        "...aaaaaa...",
+        "..asa..asa..",
+        ".asa....asa.",
+        ".aaa....aaa.",
+        "............",
+    ],
+]
+
+
+# ---------------------------------------------------------------- text bars
+
+def text_cells(screen_txt):
+    """Hires reverse text: dict (col,row) -> glyph code."""
+    return screen_txt
+
+
+def render(px, ccol, regs, texts, sprite=None, sprite_pos=None, scale=2):
+    font = glyphs.font_bytes()
+    bg, k, w = PAL[regs["d021"]], PAL[regs["d022"]], PAL[regs["d023"]]
+    img = Image.new("RGB", (320, 200))
+    p = img.load()
+    for cy in range(25):
+        for cx in range(40):
+            if (cx, cy) in texts:
+                code, ink = texts[(cx, cy)]
+                for y in range(8):
+                    byte = font[code * 8 + y]
+                    for x in range(8):
+                        on = byte & (0x80 >> x)
+                        # Reverse: ink everywhere except the letter.
+                        p[cx * 8 + x, cy * 8 + y] = bg if on else PAL[ink]
+                continue
+            own = PAL[ccol[cy][cx]]
+            for y in range(8):
+                for x in range(4):
+                    s = px[cy * 8 + y][cx * 4 + x]
+                    col = {".": bg, "k": k, "w": w, "c": own}[s]
+                    p[cx * 8 + x * 2, cy * 8 + y] = col
+                    p[cx * 8 + x * 2 + 1, cy * 8 + y] = col
+    if sprite is not None:
+        sx, sy = sprite_pos
+        cols = {"a": PAL[regs["d025"]], "b": PAL[regs["d026"]], "s": PAL[regs["spr"]]}
+        for y, row in enumerate(sprite):
+            for x, s in enumerate(row):
+                if s != ".":
+                    for d in (0, 1):
+                        X, Y = sx + x * 2 + d, sy + y
+                        if 0 <= X < 320 and 0 <= Y < 200:
+                            p[X, Y] = cols[s]
+    return img.resize((320 * scale, 200 * scale), Image.NEAREST)
+
+
+def bars(name, status, ink=BLACK):
+    """Frame: black top bar with the zone name, side bars, status bar."""
+    t = {}
+    for cx in range(40):
+        t[(cx, 0)] = (32, ink)
+        t[(cx, 23)] = (32, ink)
+        t[(cx, 24)] = (32, ink)
+    for cy in range(25):
+        t[(0, cy)] = (32, ink)
+        t[(39, cy)] = (32, ink)
+    x0 = (40 - len(name)) // 2
+    for i, ch in enumerate(name):
+        t[(x0 + i, 0)] = (glyphs.code_of(ch), ink)
+    for i, ch in enumerate(status):
+        if ch == "*":
+            code = glyphs.STAR
+        elif ch == "o":
+            code = glyphs.STAR_EMPTY
+        else:
+            code = glyphs.code_of(ch)
+        t[(2 + i, 24)] = (code, ink)
+    return t
+
+
+# Hollow star as it should appear: clear bits are the background outline,
+# set bits are the black bar. XOR of the font's outline glyph filled the
+# star in, so this bitmap is stored as the displayed shape.
+HOLLOW_STAR = bytes((
+    0b11100111,
+    0b11011011,
+    0b10100101,
+    0b01111110,
+    0b10100101,
+    0b11011011,
+    0b11100111,
+    0b11111111,
+))
+
+TEXT_CODES = (
+    [glyphs.STAR, glyphs.STAR_EMPTY, 32, 45, 46, 61]
+    + list(range(48, 58))
+    + list(range(65, 91))
+)
+
+
+def _text_bytes(font, code):
+    """Pre-reversed hires glyph. Set bit = black, clear bit = background."""
+    if code == glyphs.STAR_EMPTY:
+        return HOLLOW_STAR
+    raw = font[code * 8:code * 8 + 8]
+    return bytes(b ^ 0xFF for b in raw)
+
+
+def encode(px, ccol, texts):
+    """Screen, colour RAM, 2 KB charset, total slots, multicolor count.
+
+    Text glyphs keep fixed screen codes so the 6502 can draw the status
+    bar without knowing which multicolor patterns were allocated.
+    Fails when the zone needs more than 256 characters.
+    """
+    font = glyphs.font_bytes()
+    charset = bytearray(2048)
+    reserved = set(TEXT_CODES)
+    for code in TEXT_CODES:
+        charset[code * 8:code * 8 + 8] = _text_bytes(font, code)
+    free = [i for i in range(256) if i not in reserved]
+    pats = {}
+    screen = [32] * 1000
+    color = [0] * 1000
+    used = 0
+    pair = {".": 0, "k": 1, "w": 2, "c": 3}
+    for cy in range(25):
+        for cx in range(40):
+            off = cy * 40 + cx
+            if (cx, cy) in texts:
+                code, ink = texts[(cx, cy)]
+                if code not in reserved:
+                    raise SystemExit("text code %d is not in the map charset" % code)
+                screen[off] = code
+                color[off] = ink & 7
+                continue
+            packed = []
+            for y in range(8):
+                bits = 0
+                for x in range(4):
+                    bits = (bits << 2) | pair[px[cy * 8 + y][cx * 4 + x]]
+                packed.append(bits)
+            pat = tuple(packed)
+            if pat not in pats:
+                if used >= len(free):
+                    raise SystemExit("zone needs more than 256 characters")
+                code = free[used]
+                used += 1
+                pats[pat] = code
+                charset[code * 8:code * 8 + 8] = bytes(pat)
+            screen[off] = pats[pat]
+            color[off] = (ccol[cy][cx] & 7) | 8
+    total = used + len(reserved)
+    if total > 256:
+        raise SystemExit("zone needs %d characters" % total)
+    return screen, color, bytes(charset), total, used
+
+
+def render_packed(screen, color, charset, regs, sprite=None, sprite_pos=None, scale=2):
+    """PNG from the bytes the VIC will see, including the hollow star."""
+    bg = PAL[regs["d021"]]
+    kcol = PAL[regs["d022"]]
+    wcol = PAL[regs["d023"]]
+    img = Image.new("RGB", (320, 200))
+    pix = img.load()
+    for cy in range(25):
+        for cx in range(40):
+            off = cy * 40 + cx
+            code = screen[off]
+            ink = color[off] & 15
+            block = charset[code * 8:code * 8 + 8]
+            if ink & 8:
+                own = PAL[ink & 7]
+                for y in range(8):
+                    byte = block[y]
+                    for x in range(4):
+                        bits = (byte >> (6 - 2 * x)) & 3
+                        col = (bg, kcol, wcol, own)[bits]
+                        pix[cx * 8 + x * 2, cy * 8 + y] = col
+                        pix[cx * 8 + x * 2 + 1, cy * 8 + y] = col
+            else:
+                ink_c = PAL[ink & 7]
+                for y in range(8):
+                    byte = block[y]
+                    for x in range(8):
+                        on = byte & (0x80 >> x)
+                        pix[cx * 8 + x, cy * 8 + y] = ink_c if on else bg
+    if sprite is not None:
+        sx, sy = sprite_pos
+        cols = {"a": PAL[regs["d025"]], "b": PAL[regs["d026"]], "s": PAL[regs["spr"]]}
+        for y, row in enumerate(sprite):
+            for x, s in enumerate(row):
+                if s != ".":
+                    for d in (0, 1):
+                        X, Y = sx + x * 2 + d, sy + y
+                        if 0 <= X < 320 and 0 <= Y < 200:
+                            pix[X, Y] = cols[s]
+    return img.resize((320 * scale, 200 * scale), Image.NEAREST)
+
+
+def save_png(path, layout, colours, style, name, regs, status="START"):
+    """One reference-style picture with the traveller on the start panel."""
+    px, ccol = build(layout, colours, style)
+    texts = bars(name, status)
+    screen, color, charset, _total, _mc = encode(px, ccol, texts)
+    gx, gy = 0, 0
+    for gy, row in enumerate(layout):
+        if "S" in row:
+            gx = row.index("S")
+            break
+    sx = (MAP_X * 4 + gx * MT_W) * 2 + 2
+    sy = (MAP_Y * 8 + gy * MT_H) - 10
+    img = render_packed(
+        screen, color, charset, regs, TRAVELLER[0], (sx, sy))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    img.save(path)
+
+
+def main():
+    """Write build/shots/zone1-art.png and zone2-art.png."""
+    import gen_map
+    shot_dir = os.path.join(ROOT, "build", "shots")
+    os.makedirs(shot_dir, exist_ok=True)
+    for zone, fname in ((1, "zone1-art.png"), (2, "zone2-art.png")):
+        path = os.path.join(ROOT, "maps", "zone%d.txt" % zone)
+        built = gen_map.build(path)
+        regs = {
+            "d021": built["bg"], "d022": built["mc1"], "d023": built["mc2"],
+            "d025": 0, "d026": 10, "spr": 14,
+        }
+        out = os.path.join(shot_dir, fname)
+        save_png(
+            out, built["rows"], built["colours"], built["style"],
+            built["name"], regs, "START")
+        print("%s characters %d (%d multicolor + %d text)" % (
+            fname, built["chars"], built["mc"], built["text"]))
+        print(out)
+
+
+if __name__ == "__main__":
+    main()

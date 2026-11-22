@@ -1,7 +1,8 @@
 ; World map. Included from main.s.
 ;
-; A zone file unpacks at MAP_BASE. The traveller (sprite 1) walks the
-; graph. Stops open in order. Stars sit in the three cells to the right.
+; A zone file unpacks at MAP_BASE. Its charset unpacks at MAP_FONT.
+; The traveller (sprite 1) walks the graph one metatile at a time.
+; Stops open in order. The status bar names the stop and its stars.
 ; Tunnel names match the name line in maps/zone1.txt and zone2.txt.
 
 .segment "RODATA"
@@ -21,6 +22,18 @@ zone_nm1:
         .byte "HOME MEADOW"
 zone_nm2:
         .byte "TOP RIDGE"
+st_start:
+        .byte "START"
+st_tunnel:
+        .byte "TUNNEL"
+st_game:
+        .byte "GAME"
+st_test:
+        .byte "TEST"
+st_lesson:
+        .byte "LESSON "
+st_play:
+        .byte "   RETURN = PLAY"
 
 .segment "CODE"
 
@@ -30,12 +43,14 @@ enter_map:
         jmp show_map
 
 ; leave_map: BACK from the map. The node is kept for the next visit.
+; The menu is drawn in the main font, and sprite 1 goes back to hires.
 leave_map:
         lda #0
         sta walk_on
         lda map_node
         sta prog_node
         jsr trav_off
+        jsr map_font_off
         jsr stu_save
         jsr show_menu
         jmp disk_msg
@@ -56,6 +71,14 @@ load_zone:
         sei
         ldx prog_zone
         jsr LOAD_MODULE
+        ; The charset is its own module and unpacks at $A000.
+        lda prog_zone
+        cmp #1
+        bne @chr2
+        ldx #MOD_CHR1
+        bne @loadc
+@chr2:  ldx #MOD_CHR2
+@loadc: jsr LOAD_MODULE
         jsr restore_vic
         lda prog_zone
         sta zone_loaded
@@ -80,23 +103,52 @@ restore_vic:
         sta $d016
         rts
 
-; show_map: copy the resident image, then locks, stars, and the sprite.
+; show_map: copy the resident image, then locks and the sprite.
 ; MET_KIND is cleared here, after a meteor result has already been titled,
-; so the next lesson result is not titled METEOR.
+; so the next lesson result is not titled METEOR. screen_id is set before
+; the sprite is placed, so the feet land on the panel.
 show_map:
         lda #0
         sta walk_on
         sta MET_RUN
         sta MET_KIND
+        lda #SCR_MAP
+        sta screen_id
+        jsr map_font_on
         jsr apply_palette
         jsr copy_map
         jsr resolve_node
         jsr overlay
         jsr stand_at_node
+        jsr map_status
         jsr trav_on
-        lda #SCR_MAP
-        sta screen_id
         jmp flush_queue
+
+; map_font_on: screen $8400, font $A000, multicolor traveller.
+map_font_on:
+        lda #MAP_D018
+        sta $d018
+        lda $d01c
+        ora #(1 << 1)           ; 2, sprite 1 multicolor
+        sta $d01c
+        lda #SPR_MC1
+        sta $d025
+        lda #SPR_MC2
+        sta $d026
+        lda #COL_TRAV_MAP
+        sta $d028
+        rts
+
+; map_font_off: the main font, and sprite 1 hires for the cannon.
+map_font_off:
+        lda #D018_VALUE
+        sta $d018
+        lda $d01c
+        and #$fd                ; clear (1 << 1)
+        sta $d01c
+        lda #COL_TRAV
+        sta $d028
+        rts
 
 ; apply_palette: the zone's own bg / mc1 / mc2 from the map header.
 apply_palette:
@@ -211,7 +263,8 @@ node_open:
 @yes:   sec
         rts
 
-; overlay: locked stops turn red. Passed stops gain star glyphs.
+; overlay: locked stops turn black. Passed stops with stars turn blue.
+; Only colour RAM changes, so the charset does not depend on progress.
 overlay:
         lda MAP_BASE + 4
         sta walk_dest
@@ -227,42 +280,17 @@ overlay:
         jsr paint_locked
         jmp @adv
 @open:  jsr paint_passed
-        jsr paint_stars
 @adv:   inc draw_i
         jmp @next
 @done:  rts
 
-; paint_locked: the stop's own cell, hires red.
+; paint_locked: the whole panel, black with the multicolor bit.
 paint_locked:
-        jsr cell_color
-        ldy #0
         lda #COL_LOCKED
-        sta (cptr),y
-        rts
-
-; cell_color: cptr is the colour RAM byte of the node at ptr.
-cell_color:
-        ldy #NODE_COL
-        lda (ptr),y
-        sta draw_col
-        ldy #NODE_ROW
-        lda (ptr),y
-        jsr row_addr
-        lda cptr
-        clc
-        adc draw_col
-        sta cptr
-        bcc @nc
-        inc cptr + 1
-@nc:    lda cptr + 1
-        clc
-        adc #>(COLORRAM - SCREEN)
-        sta cptr + 1
-        rts
+        jmp paint_block
 
 ; paint_passed: a stop that already has stars turns blue. Open stops
-; keep the plate colour from the map. Locked stops are painted red
-; and never reach here. Start and tunnel have no stars.
+; keep the colour baked into the map. Locked stops never reach here.
 paint_passed:
         ldy #NODE_TYPE
         lda (ptr),y
@@ -277,62 +305,67 @@ paint_passed:
         ldy #0
         lda (cptr),y
         beq @out
-        jsr cell_color
-        ldy #0
         lda #COL_PASSED
-        sta (cptr),y
+        jsr paint_block
 @out:   rts
 
-; paint_stars: up to three hires stars in the cells to the right.
-; Start and tunnel have no stars. A count of zero leaves the grass.
-paint_stars:
-        ldy #NODE_TYPE
-        lda (ptr),y
-        cmp #NT_LESSON
-        beq @yes
-        cmp #NT_GAME
-        beq @yes
-        cmp #NT_GATE
-        beq @yes
-        rts
-@yes:   jsr star_ptr
-        ldy #0
-        lda (cptr),y
-        beq @out
-        cmp #4
-        bcc @count
-        lda #3
-@count: sta draw_len
+; paint_block: A is the colour, including the multicolor bit.
+; A stop is one metatile, so four cells. A gate is a 2x2 metatile
+; landmark, so the whole 4x4 block is recoloured.
+; walk_base, walk_mark, walk_step, and walk_len are scratch. The
+; overlay runs only while no walk is in progress. draw_i stays put.
+paint_block:
+        sta draw_ink
         ldy #NODE_COL
         lda (ptr),y
-        clc
-        adc #1
-        sta draw_col
+        sta walk_base
         ldy #NODE_ROW
         lda (ptr),y
+        sta walk_mark
+        lda #2
+        sta walk_len
+        ldy #NODE_TYPE
+        lda (ptr),y
+        cmp #NT_GATE
+        bne @span
+        lda #4
+        sta walk_len
+@span:  lda #0
+        sta walk_step
+@dy:    lda #0
+        sta walk_goal
+@dx:    lda walk_mark
+        clc
+        adc walk_step
         jsr row_addr
         lda cptr
         clc
-        adc draw_col
+        adc walk_base
         sta cptr
         bcc @nc
         inc cptr + 1
-@nc:    ldy #0
-@d:     lda #STAR_CH
-        sta (cptr),y
-        lda cptr + 1
-        pha
+@nc:    lda cptr
+        clc
+        adc walk_goal
+        sta cptr
+        bcc @nc2
+        inc cptr + 1
+@nc2:   lda cptr + 1
         clc
         adc #>(COLORRAM - SCREEN)
         sta cptr + 1
-        lda #COL_STAR
+        ldy #0
+        lda draw_ink
         sta (cptr),y
-        pla
-        sta cptr + 1
-        iny
-        cpy draw_len
-        bne @d
-@out:   rts
+        inc walk_goal
+        lda walk_goal
+        cmp walk_len
+        bne @dx
+        inc walk_step
+        lda walk_step
+        cmp walk_len
+        bne @dy
+        rts
 
 ; star_ptr: cptr points at prog_stars for this zone and this stop.
 star_ptr:
@@ -404,7 +437,9 @@ trav_frame:
         rts
 
 ; place_trav_cell: draw_col and draw_row are the cell. Sprite x is
-; col*8+24. Columns past 28 set bit 1 of $D010 and leave bit 0 alone.
+; col*8+24. On the map, two extra pixels right and ten up put the
+; feet on the stop. The meteor cannon leaves those at zero.
+; Columns past 28 set bit 1 of $D010 and leave bit 0 alone.
 place_trav_cell:
         lda #0
         sta ptr + 1
@@ -421,6 +456,16 @@ place_trav_cell:
         lda ptr + 1
         adc #0
         sta ptr + 1
+        lda screen_id
+        cmp #SCR_MAP
+        bne @placed
+        lda ptr
+        clc
+        adc #TRAV_DX
+        sta ptr
+        bcc @placed
+        inc ptr + 1
+@placed:
         sei
         lda ptr
         sta $d002
@@ -438,7 +483,12 @@ place_trav_cell:
         asl
         clc
         adc #SPRITE_Y0
-        sta $d003
+        ldx screen_id
+        cpx #SCR_MAP
+        bne @y
+        sec
+        sbc #TRAV_UP
+@y:     sta $d003
         cli
         rts
 
@@ -525,6 +575,8 @@ map_click:
 @out:   rts
 
 ; find_click: A is the open node under the pointer, or NODE_NONE.
+; A hit is anywhere in the metatile. The gate's landmark is 2x2
+; metatiles, so its hit box is the whole fort.
 find_click:
         lda MAP_BASE + 4
         sta walk_dest
@@ -533,14 +585,26 @@ find_click:
         beq @none
         stx draw_i
         jsr node_addr
+        lda #2
+        sta draw_len
+        ldy #NODE_TYPE
+        lda (ptr),y
+        cmp #NT_GATE
+        bne @span
+        lda #4
+        sta draw_len
+@span:  lda mouse_col
         ldy #NODE_COL
-        lda (ptr),y
-        cmp mouse_col
-        bne @next
+        sec
+        sbc (ptr),y
+        cmp draw_len
+        bcs @next
+        lda mouse_row
         ldy #NODE_ROW
-        lda (ptr),y
-        cmp mouse_row
-        bne @next
+        sec
+        sbc (ptr),y
+        cmp draw_len
+        bcs @next
         jsr node_open
         bcc @none
         lda draw_i
@@ -748,7 +812,9 @@ one_step:
         jmp begin_edge
 @stop:  lda #0
         sta walk_on
-        rts
+        sta walk_frame
+        jsr trav_frame
+        jmp map_status
 @move:  jsr route_cell
         jsr place_trav_cell
         lda walk_frame
@@ -784,6 +850,177 @@ route_cell:
         sta draw_row
         rts
 
+; map_status: row 24 names the stop under the traveller.
+; An open lesson shows its stars and RETURN = PLAY. A locked lesson
+; shows the same lesson line without that prompt, so the bar and the
+; black panel both say the stop is closed. Columns 0 and 39 stay the frame.
+map_status:
+        jsr bar_clear
+        ldx map_node
+        jsr node_addr
+        ldy #NODE_TYPE
+        lda (ptr),y
+        cmp #NT_START
+        bne @tun
+        lda #2
+        sta draw_col
+        lda #<st_start
+        ldx #>st_start
+        ldy #5
+        jmp bar_put
+@tun:   cmp #NT_TUNNEL
+        bne @game
+        lda #2
+        sta draw_col
+        lda #<st_tunnel
+        ldx #>st_tunnel
+        ldy #6
+        jmp bar_put
+@game:  cmp #NT_GAME
+        bne @gate
+        lda #2
+        sta draw_col
+        lda #<st_game
+        ldx #>st_game
+        ldy #4
+        jmp bar_put
+@gate:  cmp #NT_GATE
+        bne @les
+        lda #2
+        sta draw_col
+        lda #<st_test
+        ldx #>st_test
+        ldy #4
+        jmp bar_put
+@les:   jmp bar_lesson
+
+; bar_put: A/X point at the string, Y is the length. draw_col is set.
+; Ink is black. The glyphs are already reversed in the map charset.
+bar_put:
+        sta ptr
+        stx ptr + 1
+        sty draw_len
+        lda #24
+        sta draw_row
+        lda #0
+        sta draw_ink
+        sta draw_rev
+        jmp draw_text
+
+; bar_clear: cols 1-38 of the status row, space on black.
+bar_clear:
+        lda #24
+        jsr row_addr
+        ldy #1
+@c:     lda #32
+        sta (cptr),y
+        lda cptr + 1
+        pha
+        clc
+        adc #>(COLORRAM - SCREEN)
+        sta cptr + 1
+        lda #0
+        sta (cptr),y
+        pla
+        sta cptr + 1
+        iny
+        cpy #39
+        bne @c
+        rts
+
+; bar_lesson: "LESSON n   ***" and, when the stop is open, the play prompt.
+; The digit sits at column 9 and the three stars at column 13.
+bar_lesson:
+        ldy #NODE_NUM
+        lda (ptr),y
+        sta walk_mark
+        jsr node_open
+        lda #0
+        bcc @shut
+        lda #1
+@shut:  sta bar_open
+        jsr star_ptr
+        ldy #0
+        lda (cptr),y
+        cmp #4
+        bcc @cnt
+        lda #3
+@cnt:   sta walk_step
+        lda #2
+        sta draw_col
+        lda #<st_lesson
+        ldx #>st_lesson
+        ldy #7
+        jsr bar_put
+        lda #24
+        jsr row_addr
+        lda cptr
+        clc
+        adc #9
+        sta cptr
+        bcc @nd
+        inc cptr + 1
+@nd:    ldy #0
+        lda walk_mark
+        ora #$30
+        sta (cptr),y
+        lda cptr + 1
+        pha
+        clc
+        adc #>(COLORRAM - SCREEN)
+        sta cptr + 1
+        lda #0
+        sta (cptr),y
+        pla
+        sta cptr + 1
+        lda #0
+        sta walk_base
+@star:  lda #24
+        jsr row_addr
+        lda cptr
+        clc
+        adc #13
+        sta cptr
+        bcc @ns
+        inc cptr + 1
+@ns:    lda cptr
+        clc
+        adc walk_base
+        sta cptr
+        bcc @ns2
+        inc cptr + 1
+@ns2:   ldy #0
+        lda walk_base
+        cmp walk_step
+        bcs @hollow
+        lda #STAR_CH
+        bne @glyph
+@hollow:
+        lda #STAR_EMPTY
+@glyph: sta (cptr),y
+        lda cptr + 1
+        pha
+        clc
+        adc #>(COLORRAM - SCREEN)
+        sta cptr + 1
+        lda #0
+        sta (cptr),y
+        pla
+        sta cptr + 1
+        inc walk_base
+        lda walk_base
+        cmp #3
+        bne @star
+        lda bar_open
+        beq @out
+        lda #16
+        sta draw_col
+        lda #<st_play
+        ldx #>st_play
+        ldy #16
+        jmp bar_put
+@out:   rts
+
 ; enter_node: the stop the traveller is standing on.
 enter_node:
         ldx map_node
@@ -811,6 +1048,7 @@ show_gate:
         lda #0
         sta walk_on
         jsr trav_off
+        jsr map_font_off
         jsr plain_palette
         jsr copy_screen
         jsr copy_color
@@ -828,6 +1066,7 @@ show_tunnel:
         lda #0
         sta walk_on
         jsr trav_off
+        jsr map_font_off
         jsr plain_palette
         jsr clear_display
         lda #<tun_title
