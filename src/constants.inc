@@ -12,7 +12,8 @@
 ;   $0000-$00FF  zero page. Ours is $10-$3F. The exomizer decruncher uses
 ;                $9E $9F $A7 $A8 $AE $AF $FD $FE $FF while it runs, which
 ;                is after KERNAL LOAD has finished with $AE.
-;   $0400-$04FF  main BSS (the load screen used this, then main owns it)
+;   $0400-$07BF  main BSS. clear_bss wipes four pages. $07C0-$07FE stays
+;                free, ahead of the packed load word at $07FF.
 ;   $0801-       MAIN, unpacked in place. Code, font image, screen image.
 ;   $6000-$77FF  zone map unpacked by load_module (screen, colour, graph)
 ;   $8000-$83FF  sprite images in the VIC bank
@@ -141,6 +142,8 @@ SCR_GATE        = 6
 SCR_TUNNEL      = 7
 SCR_MAP         = 8
 SCR_RESULT      = 9
+SCR_WHO         = 10
+SCR_NAME        = 11
 
 ; 1351 in control port 1. Bits 7-6 of $DC00 select the SID pot mux:
 ; 01 is port 1, 10 is port 2. $7F keeps bits 5-0 high (no extra row)
@@ -340,3 +343,61 @@ Z2_STAR2_WPM    = 15
 Z2_STAR2_ACC    = 95
 Z2_STAR3_WPM    = 20
 Z2_STAR3_ACC    = 98
+
+; Student file v1. One SEQ file per student. The directory is the list:
+; names ending in .TS. 271 bytes, so the file occupies two 1541 blocks.
+; Bytes 0-76 are prog_ver through prog_stars. Bytes 77-270 are best_wpm,
+; best_acc, stu_keys, and the session count.
+;   +0   version (STU_VER)
+;   +1   layout, 0 = PC, 1 = C64
+;   +2   zone
+;   +3   node, or NODE_NONE
+;   +4   open bits, (1 << zone-1)
+;   +5   passed[8]
+;   +13  stars[64]
+;   +77  best net WPM[64]
+;   +141 best accuracy[64]
+;   +205 per-key error totals[64]
+;   +269 session count, low byte then high byte
+; Safe save never uses @0:. It writes NAME.TN, scratches NAME.TS, then
+; renames. A .TN with no .TS is renamed on the way into who's typing.
+; The list shows STU_SLOTS names plus New student. Further files are
+; not listed.
+STU_VER         = 1
+STU_SIZE        = 271
+STU_HDR         = 77
+STU_SLOTS       = 7
+STU_NAME_MAX    = 12
+WHO_ROW0        = 6
+WHO_TITLE_COL   = 13
+WHO_TITLE_LEN   = 13
+NEW_LEN         = 11
+NEW_TITLE_COL   = 14
+NAME_ROW        = 6
+NAME_COL        = 4
+NAME_HINT_ROW   = 8
+NAME_HINT_COL   = 9
+NAME_HINT_LEN   = 22
+DISK_MSG_ROW    = 22
+DISK_MSG_COL    = 1
+DISK_DEV        = 8
+DOS_PROTECT     = 26
+DOS_FULL        = 72
+DOS_NODISK      = 74
+DOS_BANNER      = 73
+DOS_MISSING     = 62
+ERR_NEED        = 128
+ERR_TAKEN       = 129
+ERR_FULL        = 130
+MSG_PROTECT_LEN = 13
+MSG_FULL_LEN    = 9
+MSG_NODISK_LEN  = 7
+MSG_ERR_LEN     = 10
+MSG_NEED_LEN    = 11
+MSG_TAKEN_LEN   = 18
+MSG_LIST_LEN    = 12
+LFN_DIR         = 2
+LFN_DATA        = 3
+LFN_CMD         = 15
+SA_DIR          = 0
+SA_DATA         = 2

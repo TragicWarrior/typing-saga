@@ -254,6 +254,7 @@ lesson_finish:
 ; A passing attempt on the next stop opens the following zone.
 lesson_commit:
         jsr log_attempt
+        jsr stu_note
         ldx map_node
         jsr node_addr
         ldy #NODE_PASS
@@ -295,7 +296,9 @@ lesson_commit:
         lda #NODE_NONE
         sta prog_node
         jsr load_zone
-@map:   jmp show_map
+@map:   jsr stu_save
+        jsr show_map
+        jmp disk_msg
 
 ; log_attempt: eight records of zone, stop, net, accuracy, stars.
 log_attempt:

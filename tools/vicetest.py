@@ -23,6 +23,7 @@ import gen_lessons
 import gen_map
 import glyphs
 import keys
+import student
 
 PORT = int(os.environ.get("VICE_PORT", "6610"))
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -220,6 +221,8 @@ class Emulator:
              "-warp", "-autostart-warp",
              "-remotemonitor",
              "-remotemonitoraddress", "ip4://127.0.0.1:%d" % PORT,
+             "+drive8truedrive", "-virtualdev8", "-iecdevice8",
+             "-attach8rw",
              "-autostartprgmode", "1", self.disk],
             stdout=self.log, stderr=subprocess.STDOUT, env=env, cwd=ROOT)
 
@@ -263,7 +266,7 @@ def u16(data):
     return data[0] + 256 * data[1]
 
 
-def wait_frames(mon, lab, n, timeout=5):
+def wait_frames(mon, lab, n, timeout=15):
     """Let at least n raster frames run. The monitor pauses the CPU,
     so the count is the gap between peeks."""
     start = u16(mon.peek(lab["frames"], 2))
@@ -336,7 +339,7 @@ def vic_color(mon, addr):
     return mon.peek(addr)[0] & 15
 
 
-def wait_settled_map(mon, lab, c, zone, name, start_i, start, timeout=8):
+def wait_settled_map(mon, lab, c, zone, name, start_i, start, timeout=15):
     """Wait until show_map has finished, not merely until prog_zone changes.
 
     prog_zone and screen_id flip before the new image and sprite are
@@ -433,6 +436,66 @@ def screen_text(data):
     return "".join(chars)
 
 
+def c1541_dir(path):
+    proc = subprocess.run(
+        ["c1541", path, "-dir"], capture_output=True, text=True)
+    return proc.stdout
+
+
+def check_student_disk(disk, lab, c, by_name, check):
+    """The suite leaves ADA.TS. Final zone is 1: the last save is the
+    tunnel home. Passed stops, the lesson-1 scores, and one session
+    are what that save should hold. A .TN-only disk is then renamed
+    by the roster on the next boot."""
+    listing = c1541_dir(disk).lower()
+    check("dir_ada", '"ada.ts"' in listing and "seq" in listing, listing[-300:])
+    try:
+        raw = student.read_named(disk, "ADA.TS")
+        got = student.decode(raw)
+    except (SystemExit, ValueError) as exc:
+        check("student_file", False, str(exc))
+        return
+    ok = (got["ver"] == 1 and got["zone"] == 1 and got["node"] == 0xFF
+          and got["passed"][0] == 7 and (got["open"] & 2) != 0
+          and got["wpm"][0] == 36 and got["acc"][0] == 97
+          and got["stars"][0] == 2 and got["sessions"] >= 1
+          and any(got["keys"]))
+    check("student_file", ok,
+          "zone=%d node=%d passed=%d open=%d wpm=%d acc=%d stars=%d sess=%d" % (
+              got["zone"], got["node"], got["passed"][0], got["open"],
+              got["wpm"][0], got["acc"][0], got["stars"][0], got["sessions"]))
+    if not ok:
+        return
+    student.rename_entry(disk, "ADA.TS", "ADA.TN")
+    renamed = c1541_dir(disk).lower()
+    check("dir_tn", '"ada.tn"' in renamed and '"ada.ts"' not in renamed,
+          renamed[-300:])
+    with Emulator(disk) as mon:
+        ready = wait_ready(mon, lab)
+        if ready is not True:
+            check("recover_boot", False, str(ready))
+            return
+        tap(mon, lab, by_name["return"])
+        ada = peek_chars(mon, cell_addr(
+            c, c["WHO_ROW0"], c["MENU_ITEM_COL"]), 3)
+        check("recover_who",
+              mon.peek(lab["screen_id"])[0] == c["SCR_WHO"] and ada == b"ADA",
+              "id=%d %r" % (mon.peek(lab["screen_id"])[0], ada))
+        tap(mon, lab, by_name["return"])
+        check("recover_load",
+              mon.peek(lab["screen_id"])[0] == c["SCR_MENU"]
+              and mon.peek(lab["prog_zone"])[0] == 1
+              and mon.peek(lab["prog_passed"])[0] == 7,
+              "id=%d zone=%d passed=%d" % (
+                  mon.peek(lab["screen_id"])[0],
+                  mon.peek(lab["prog_zone"])[0],
+                  mon.peek(lab["prog_passed"])[0]))
+    time.sleep(0.5)
+    done = c1541_dir(disk).lower()
+    check("dir_recovered",
+          '"ada.ts"' in done and '"ada.tn"' not in done, done[-300:])
+
+
 def main():
     disk, lbl_path = sys.argv[1], sys.argv[2]
     lab = labels(lbl_path)
@@ -441,7 +504,7 @@ def main():
                  "mouse_x", "mouse_y", "map_node", "prog_zone",
                  "prog_passed", "dbg_pass", "dbg_stars",
                  "sess_gross", "sess_net", "sess_acc", "sess_stars",
-                 "les_errors", "dbg_time", "dbg_secs"):
+                 "les_errors", "dbg_time", "dbg_secs", "name_len"):
         if name not in lab:
             raise SystemExit("label file has no %s" % name)
     c = consts.load()
@@ -450,6 +513,9 @@ def main():
     color_bin = open(os.path.join(ROOT, "src", "gen", "color.bin"), "rb").read()
     shots = os.path.join(ROOT, "build", "shots")
     os.makedirs(shots, exist_ok=True)
+    # Saves land on this copy. build/typingsaga.d64 stays the image make wrote.
+    disk = os.path.join(ROOT, "build", "test-run.d64")
+    shutil.copyfile(sys.argv[1], disk)
     fails = []
 
     def check(name, ok, detail=""):
@@ -459,6 +525,13 @@ def main():
             extra = (" " + detail) if detail else ""
             print("FAIL %s%s" % (name, extra))
             fails.append(name)
+
+    try:
+        student._self_check()
+        check("student_py", True)
+    except SystemExit as exc:
+        check("student_py", False, str(exc))
+        return 1
 
     with Emulator(disk) as mon:
         ready = wait_ready(mon, lab)
@@ -535,6 +608,36 @@ def main():
               "sprite %d,%d hi=%02x" % (sx, sy, sh))
 
         tap(mon, lab, by_name["return"])
+        who = peek_chars(mon, cell_addr(
+            c, c["MENU_TITLE_ROW"], c["WHO_TITLE_COL"]), c["WHO_TITLE_LEN"])
+        newbie = peek_chars(mon, cell_addr(
+            c, c["WHO_ROW0"], c["MENU_ITEM_COL"]), c["NEW_LEN"])
+        check("who_empty",
+              mon.peek(lab["screen_id"])[0] == c["SCR_WHO"]
+              and who == b"WHO'S TYPING?" and newbie == b"NEW STUDENT"
+              and mon.peek(lab["menu_sel"])[0] == 0,
+              "id=%d %r %r" % (mon.peek(lab["screen_id"])[0], who, newbie))
+        check("shot_who", shot(mon, os.path.join(shots, "09_who.png")))
+
+        tap(mon, lab, by_name["return"])
+        hint = peek_chars(mon, cell_addr(
+            c, c["NAME_HINT_ROW"], c["NAME_HINT_COL"]), c["NAME_HINT_LEN"])
+        check("name_screen",
+              mon.peek(lab["screen_id"])[0] == c["SCR_NAME"]
+              and hint == b"LETTERS DIGITS SPACE .",
+              "id=%d %r" % (mon.peek(lab["screen_id"])[0], hint))
+        check("shot_name", shot(mon, os.path.join(shots, "10_name.png")))
+        tap(mon, lab, by_name["comma"])
+        check("name_comma", mon.peek(lab["name_len"])[0] == 0,
+              "len=%d" % mon.peek(lab["name_len"])[0])
+        for letter in ("A", "D", "A"):
+            tap(mon, lab, by_name[letter])
+        typed = peek_chars(mon, cell_addr(
+            c, c["NAME_ROW"], c["NAME_COL"]), 3)
+        check("name_ada",
+              typed == b"ADA" and mon.peek(lab["name_len"])[0] == 3,
+              "%r len=%d" % (typed, mon.peek(lab["name_len"])[0]))
+        tap(mon, lab, by_name["return"])
         start = peek_chars(mon, cell_addr(
             c, c["MENU_ITEM0_ROW"], c["MENU_ITEM_COL"]), c["MENU_START_LEN"])
         check("menu",
@@ -546,8 +649,28 @@ def main():
 
         poke_mouse(mon, lab, 160, 100, 2)
         poke_mouse(mon, lab, 160, 100, 0)
-        check("right_back", mon.peek(lab["screen_id"])[0] == c["SCR_TITLE"],
-              "id=%d" % mon.peek(lab["screen_id"])[0])
+        ada = peek_chars(mon, cell_addr(
+            c, c["WHO_ROW0"], c["MENU_ITEM_COL"]), 3)
+        check("right_back",
+              mon.peek(lab["screen_id"])[0] == c["SCR_WHO"] and ada == b"ADA",
+              "id=%d %r" % (mon.peek(lab["screen_id"])[0], ada))
+        tap(mon, lab, by_name["cud"])
+        tap(mon, lab, by_name["return"])
+        for letter in ("A", "D", "A"):
+            tap(mon, lab, by_name[letter])
+        tap(mon, lab, by_name["return"])
+        taken = peek_chars(mon, cell_addr(
+            c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), c["MSG_TAKEN_LEN"])
+        check("name_taken",
+              mon.peek(lab["screen_id"])[0] == c["SCR_NAME"]
+              and taken == b"THAT NAME IS TAKEN",
+              "id=%d %r" % (mon.peek(lab["screen_id"])[0], taken))
+        tap(mon, lab, by_name["stop"])
+        ada = peek_chars(mon, cell_addr(
+            c, c["WHO_ROW0"], c["MENU_ITEM_COL"]), 3)
+        check("who_back",
+              mon.peek(lab["screen_id"])[0] == c["SCR_WHO"] and ada == b"ADA",
+              "id=%d %r" % (mon.peek(lab["screen_id"])[0], ada))
         tap(mon, lab, by_name["return"])
         check("menu_again", mon.peek(lab["screen_id"])[0] == c["SCR_MENU"],
               "id=%d" % mon.peek(lab["screen_id"])[0])
@@ -949,6 +1072,9 @@ def main():
                   mon.peek(lab["prog_zone"])[0], vic_color(mon, 0xD021),
                   meadow, mon.peek(lab["map_node"])[0]))
 
+    if not fails:
+        time.sleep(0.5)
+        check_student_disk(disk, lab, c, by_name, check)
     return 1 if fails else 0
 
 

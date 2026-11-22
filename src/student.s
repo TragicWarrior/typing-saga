@@ -1,0 +1,1339 @@
+; Students on disk. Included from main.s.
+;
+; The directory is the class list. One SEQ file per student, suffix
+; .TS, 271 bytes (two 1541 blocks). The layout is STU_VER in constants.
+; Safe save writes NAME.TN, scratches NAME.TS, then renames. It never
+; sends @0:. On the way in, a .TN with no matching .TS is renamed.
+; The raster IRQ is off across every IEC call: the scan writes $DC00,
+; and the serial bus uses that port too.
+
+.segment "BSS"
+
+best_wpm:       .res 64
+best_acc:       .res 64
+stu_keys:       .res 64
+sessions:       .res 2
+stu_name:       .res STU_NAME_MAX
+name_len:       .res 1
+stu_on:         .res 1
+stu_n:          .res 1
+stu_len:        .res STU_SLOTS
+stu_names:      .res STU_SLOTS * STU_NAME_MAX
+dir_name:       .res 16
+dir_len:        .res 1
+dir_quo:        .res 1
+stu_file:       .res 36
+stu_i:          .res 2
+disk_err:       .res 1
+disk_code:      .res 1
+pend_name:      .res STU_NAME_MAX
+pend_len:       .res 1
+pend_on:        .res 1
+cmd_len:        .res 1
+scan_n:         .res 1
+dos_dig:        .res 1
+
+.segment "RODATA"
+
+who_title:      .byte "WHO'S TYPING?"
+who_new:        .byte "NEW STUDENT"
+name_hint:      .byte "LETTERS DIGITS SPACE ."
+msg_protect:    .byte "WRITE PROTECT"
+msg_full:       .byte "DISK FULL"
+msg_nodisk:     .byte "NO DISK"
+msg_error:      .byte "DISK ERROR"
+msg_need:       .byte "NEED A NAME"
+msg_taken:      .byte "THAT NAME IS TAKEN"
+msg_list:       .byte "LIST IS FULL"
+dir_dollar:     .byte "$"
+
+.segment "CODE"
+
+SETLFS  = $FFBA
+SETNAM  = $FFBD
+OPEN    = $FFC0
+CLOSE   = $FFC3
+CHKIN   = $FFC6
+CHKOUT  = $FFC9
+CLRCHN  = $FFCC
+CHRIN   = $FFCF
+CHROUT  = $FFD2
+READST  = $FFB7
+
+; iec_off: the keyboard scan must not touch $DC00 during a transfer.
+iec_off:
+        lda #0
+        sta $d01a
+        sei
+        rts
+
+; iec_on: KERNAL LOAD and OPEN rewrite the VIC bank. Put it back,
+; then let the raster IRQ run again.
+iec_on:
+        jsr restore_vic
+        lda #$ff
+        sta $d019
+        lda #(1 << 0)           ; 1, raster IRQ
+        sta $d01a
+        cli
+        rts
+
+; iec_close: drop whichever channels this attempt opened.
+iec_close:
+        jsr CLRCHN
+        lda #LFN_DATA
+        jsr CLOSE
+        lda #LFN_DIR
+        jsr CLOSE
+        lda #LFN_CMD
+        jsr CLOSE
+        rts
+
+; stu_ptr: stu_i (A low, X high) selects one file byte.
+; 0-76 are prog_ver through prog_stars. 77-270 are the best block.
+; X is kept. The high byte is only 0 or 1.
+stu_ptr:
+        cpx #0
+        bne @hi
+        cmp #STU_HDR
+        bcs @best
+        clc
+        adc #<prog_ver
+        sta ptr
+        lda #>prog_ver
+        adc #0
+        sta ptr + 1
+        rts
+@best:  sec
+        sbc #STU_HDR
+        clc
+        adc #<best_wpm
+        sta ptr
+        lda #>best_wpm
+        adc #0
+        sta ptr + 1
+        rts
+@hi:    clc
+        adc #179                ; 256 - 77, so index 256 is best_wpm+179
+        adc #<best_wpm
+        sta ptr
+        lda #>best_wpm
+        adc #0
+        sta ptr + 1
+        rts
+
+; file_more: carry set while stu_i still names a byte of the 271.
+file_more:
+        lda stu_i + 1
+        cmp #1
+        bcc @yes
+        lda stu_i
+        cmp #15                 ; 271 = 256 + 15
+        bcs @no
+@yes:   sec
+        rts
+@no:    clc
+        rts
+
+; times12: A becomes X * 12. X is kept. Used for the name table.
+times12:
+        txa
+        asl
+        asl
+        sta dos_dig
+        asl
+        clc
+        adc dos_dig
+        rts
+
+; sync_keys: the live totals follow the file, and this attempt starts
+; from a clear key_now so a later commit does not add the old errors.
+sync_keys:
+        ldx #0
+@c:     lda stu_keys,x
+        sta key_all,x
+        lda #0
+        sta key_now,x
+        inx
+        cpx #KEY_ERR_N
+        bne @c
+        rts
+
+; stu_fresh: a new student starts where a boot with no file would.
+; The name already in stu_name is kept.
+stu_fresh:
+        ldx #0
+        lda #0
+@z:     sta best_wpm,x
+        inx
+        cpx #194                ; best_wpm through sessions
+        bne @z
+        ldx #0
+@p:     sta prog_passed,x
+        inx
+        cpx #8
+        bne @p
+        ldx #0
+@s:     sta prog_stars,x
+        inx
+        cpx #KEY_ERR_N
+        bne @s
+        lda #STU_VER
+        sta prog_ver
+        lda #0
+        sta prog_layout
+        sta layout_mode
+        sta sess_n
+        lda #1
+        sta prog_zone
+        sta stu_on
+        lda #(1 << 0)           ; 1, zone 1 is open
+        sta prog_open
+        lda #NODE_NONE
+        sta prog_node
+        jmp sync_keys
+
+; stu_note: fold this attempt into the file image. Called before the
+; zone advances, while the map that holds NODE_PASS is still resident.
+; Sessions count the commit, not an abort. Bests keep the higher score.
+stu_note:
+        lda stu_on
+        bne @go
+        rts
+@go:    lda sessions
+        cmp #$ff
+        bne @inc
+        lda sessions + 1
+        cmp #$ff
+        beq @keys
+@inc:   inc sessions
+        bne @keys
+        inc sessions + 1
+@keys:  ldx #0
+@k:     lda stu_keys,x
+        clc
+        adc key_now,x
+        bcc @fit
+        lda #$ff
+@fit:   sta stu_keys,x
+        inx
+        cpx #KEY_ERR_N
+        bne @k
+        jsr clear_now
+        ldx map_node
+        jsr node_addr
+        ldy #NODE_PASS
+        lda (ptr),y
+        cmp #NODE_NONE
+        beq @out
+        sta draw_i
+        lda sess_zone
+        beq @out
+        sec
+        sbc #1
+        cmp #ZONE_MAX
+        bcs @out
+        asl
+        asl
+        asl                     ; (zone - 1) * 8
+        clc
+        adc draw_i
+        bcs @out
+        cmp #KEY_ERR_N
+        bcs @out
+        tax
+        lda sess_net
+        cmp best_wpm,x
+        bcc @acc
+        beq @acc
+        sta best_wpm,x
+@acc:   lda sess_acc
+        cmp best_acc,x
+        bcc @out
+        beq @out
+        sta best_acc,x
+@out:   rts
+
+; disk_fail: disk_code is on screen and carry is set for the caller.
+disk_fail:
+        lda disk_code
+        bne @have
+        lda #DOS_NODISK
+@have:  sta disk_err
+        jsr iec_close
+        jsr iec_on
+        sec
+        rts
+
+; stu_save: nothing to do until a student has been chosen.
+; Carry clear on success. The drive sees S0:, then a SEQ write,
+; then S0: of the old file, then R0:new=old.
+stu_save:
+        lda stu_on
+        bne @go
+        clc
+        rts
+@go:    jsr iec_off
+        jsr cmd_open
+        bcs @bad
+        lda #'N'
+        jsr build_scratch
+        jsr scratch_ok
+        bcs @bad
+        jsr build_write
+        jsr write_body
+        bcs @bad
+        lda #'S'
+        jsr build_scratch
+        jsr scratch_ok
+        bcs @bad
+        jsr build_rename
+        jsr send_cmd
+        lda disk_code
+        bne @bad
+        lda #0
+        sta disk_err
+        jsr iec_close
+        jsr iec_on
+        clc
+        rts
+@bad:   jmp disk_fail
+
+; stu_catalog: fill the roster and rename the first orphan .TN.
+; Eight passes cover eight leftovers. A failed rename stops the loop.
+stu_catalog:
+        lda #0
+        sta disk_err
+        sta scan_n
+        jsr iec_off
+        jsr cmd_open
+        bcs @bad
+@again: jsr dir_collect
+        bcs @bad
+        lda pend_on
+        beq @done
+        lda scan_n
+        cmp #8
+        bcs @done
+        inc scan_n
+        jsr rename_pend
+        bcs @bad
+        jmp @again
+@done:  lda #0
+        sta disk_err
+        jsr iec_close
+        jsr iec_on
+        clc
+        rts
+@bad:   jmp disk_fail
+
+; stu_load: the highlighted roster name. A bad version does not
+; replace the RAM record.
+stu_load:
+        jsr copy_sel
+        jsr iec_off
+        jsr cmd_open
+        bcs @bad
+        jsr build_read
+        jsr open_data
+        bcs @bad
+        ldx #LFN_DATA
+        jsr CHKIN
+        jsr read_body
+        php
+        jsr CLRCHN
+        lda #LFN_DATA
+        jsr CLOSE
+        plp
+        bcs @bad
+        lda #0
+        sta disk_err
+        lda #1
+        sta stu_on
+        lda #0
+        sta sess_n
+        lda prog_layout
+        sta layout_mode
+        jsr sync_keys
+        jsr iec_close
+        jsr iec_on
+        clc
+        rts
+@bad:   jmp disk_fail
+
+; cmd_open: channel 15, no command yet. The DOS banner (73) is OK.
+cmd_open:
+        lda #LFN_CMD
+        ldx #DISK_DEV
+        ldy #LFN_CMD
+        jsr SETLFS
+        lda #0
+        jsr SETNAM
+        jsr OPEN
+        jsr READST
+        and #((1 << 7) | (1 << 1)) ; 130, no device or a timeout
+        beq @banner
+        lda #DOS_NODISK
+        sta disk_code
+        sec
+        rts
+@banner:
+        jsr read_status
+        lda disk_code
+        beq @ok
+        sec
+        rts
+@ok:    clc
+        rts
+
+; read_status: two PETSCII digits, then throw the rest away through CR.
+; 73, the power-up banner, counts as success.
+read_status:
+        ldx #LFN_CMD
+        jsr CHKIN
+        jsr READST
+        and #((1 << 7) | (1 << 1)) ; 130, no device or a timeout
+        beq @digits
+        lda #DOS_NODISK
+        sta disk_code
+        jsr CLRCHN
+        rts
+@digits:
+        jsr CHRIN
+        sec
+        sbc #$30
+        sta dos_dig
+        jsr CHRIN
+        sec
+        sbc #$30
+        sta disk_code
+        lda dos_dig
+        asl
+        sta dos_dig
+        asl
+        asl
+        clc
+        adc dos_dig
+        clc
+        adc disk_code
+        sta disk_code
+        ldx #0
+@eat:   jsr READST
+        and #(1 << 6)           ; 64, end of the status line
+        bne @done
+        jsr CHRIN
+        cmp #$0d
+        beq @done
+        inx
+        cpx #40
+        bne @eat
+@done:  jsr CLRCHN
+        lda disk_code
+        cmp #DOS_BANNER
+        bne @keep
+        lda #0
+        sta disk_code
+@keep:  lda disk_code
+        rts
+
+; send_cmd: stu_file holds the bytes. No CR; UNLISTEN ends the line.
+send_cmd:
+        ldx #LFN_CMD
+        jsr CHKOUT
+        ldy #0
+@s:     cpy cmd_len
+        beq @end
+        lda stu_file,y
+        jsr CHROUT
+        iny
+        bne @s
+@end:   jsr CLRCHN
+        jmp read_status
+
+; scratch_ok: 00, 01 FILES SCRATCHED, and 62 FILE NOT FOUND are fine.
+scratch_ok:
+        jsr send_cmd
+        lda disk_code
+        beq @yes
+        cmp #1
+        beq @yes
+        cmp #DOS_MISSING
+        beq @yes
+        sec
+        rts
+@yes:   clc
+        rts
+
+; append_name / append_pend: Y is the next free column in stu_file.
+append_name:
+        ldx #0
+@c:     cpx name_len
+        beq @out
+        lda stu_name,x
+        sta stu_file,y
+        iny
+        inx
+        bne @c
+@out:   rts
+
+append_pend:
+        ldx #0
+@c:     cpx pend_len
+        beq @out
+        lda pend_name,x
+        sta stu_file,y
+        iny
+        inx
+        bne @c
+@out:   rts
+
+; append_dot_t: the caller supplies the last letter, S or N.
+append_dot_t:
+        lda #'.'
+        sta stu_file,y
+        iny
+        lda #'T'
+        sta stu_file,y
+        iny
+        rts
+
+; build_scratch: A is 'S' or 'N'. Command is S0:NAME.T?
+build_scratch:
+        pha
+        ldy #0
+        lda #'S'
+        sta stu_file,y
+        iny
+        lda #'0'
+        sta stu_file,y
+        iny
+        lda #':'
+        sta stu_file,y
+        iny
+        jsr append_name
+        jsr append_dot_t
+        pla
+        sta stu_file,y
+        iny
+        sty cmd_len
+        rts
+
+; build_write: 0:NAME.TN,S,W on secondary 2. The suffix makes it SEQ.
+build_write:
+        ldy #0
+        lda #'0'
+        sta stu_file,y
+        iny
+        lda #':'
+        sta stu_file,y
+        iny
+        jsr append_name
+        jsr append_dot_t
+        lda #'N'
+        sta stu_file,y
+        iny
+        lda #','
+        sta stu_file,y
+        iny
+        lda #'S'
+        sta stu_file,y
+        iny
+        lda #','
+        sta stu_file,y
+        iny
+        lda #'W'
+        sta stu_file,y
+        iny
+        sty cmd_len
+        rts
+
+; build_read: 0:NAME.TS,S,R
+build_read:
+        ldy #0
+        lda #'0'
+        sta stu_file,y
+        iny
+        lda #':'
+        sta stu_file,y
+        iny
+        jsr append_name
+        jsr append_dot_t
+        lda #'S'
+        sta stu_file,y
+        iny
+        lda #','
+        sta stu_file,y
+        iny
+        lda #'S'
+        sta stu_file,y
+        iny
+        lda #','
+        sta stu_file,y
+        iny
+        lda #'R'
+        sta stu_file,y
+        iny
+        sty cmd_len
+        rts
+
+; build_rename: R0:NAME.TS=NAME.TN
+build_rename:
+        ldy #0
+        lda #'R'
+        sta stu_file,y
+        iny
+        lda #'0'
+        sta stu_file,y
+        iny
+        lda #':'
+        sta stu_file,y
+        iny
+        jsr append_name
+        jsr append_dot_t
+        lda #'S'
+        sta stu_file,y
+        iny
+        lda #'='
+        sta stu_file,y
+        iny
+        jsr append_name
+        jsr append_dot_t
+        lda #'N'
+        sta stu_file,y
+        iny
+        sty cmd_len
+        rts
+
+; rename_pend: the orphan remembered by the last full scan.
+rename_pend:
+        ldy #0
+        lda #'R'
+        sta stu_file,y
+        iny
+        lda #'0'
+        sta stu_file,y
+        iny
+        lda #':'
+        sta stu_file,y
+        iny
+        jsr append_pend
+        jsr append_dot_t
+        lda #'S'
+        sta stu_file,y
+        iny
+        lda #'='
+        sta stu_file,y
+        iny
+        jsr append_pend
+        jsr append_dot_t
+        lda #'N'
+        sta stu_file,y
+        iny
+        sty cmd_len
+        jsr send_cmd
+        lda disk_code
+        beq @ok
+        sec
+        rts
+@ok:    clc
+        rts
+
+; open_data: stu_file is the filename. Status 00 means the channel is up.
+open_data:
+        lda #LFN_DATA
+        ldx #DISK_DEV
+        ldy #SA_DATA
+        jsr SETLFS
+        lda cmd_len
+        ldx #<stu_file
+        ldy #>stu_file
+        jsr SETNAM
+        jsr OPEN
+        jsr read_status
+        lda disk_code
+        beq @ok
+        sec
+        rts
+@ok:    clc
+        rts
+
+; write_body: 271 bytes, then close so the drive flushes the buffer.
+write_body:
+        jsr open_data
+        bcs @out
+        ldx #LFN_DATA
+        jsr CHKOUT
+        lda #0
+        sta stu_i
+        sta stu_i + 1
+@w:     jsr file_more
+        bcc @closed
+        lda stu_i
+        ldx stu_i + 1
+        jsr stu_ptr
+        ldy #0
+        lda (ptr),y
+        jsr CHROUT
+        jsr READST
+        bne @io
+        inc stu_i
+        bne @w
+        inc stu_i + 1
+        jmp @w
+@io:    lda #DOS_NODISK
+        sta disk_code
+@closed:
+        jsr CLRCHN
+        lda #LFN_DATA
+        jsr CLOSE
+        jsr read_status
+        lda disk_code
+        beq @ok
+        sec
+        rts
+@ok:    clc
+@out:   rts
+
+; read_body: version first. A mismatch leaves RAM alone.
+read_body:
+        jsr CHRIN
+        cmp #STU_VER
+        beq @ver
+        lda #1
+        sta disk_code
+        sec
+        rts
+@ver:   sta prog_ver
+        lda #1
+        sta stu_i
+        lda #0
+        sta stu_i + 1
+@r:     jsr file_more
+        bcc @done
+        jsr READST
+        and #(1 << 6)           ; 64, short file
+        bne @short
+        jsr CHRIN
+        pha
+        lda stu_i
+        ldx stu_i + 1
+        jsr stu_ptr
+        ldy #0
+        pla
+        sta (ptr),y
+        inc stu_i
+        bne @r
+        inc stu_i + 1
+        jmp @r
+@short: lda #1
+        sta disk_code
+        sec
+        rts
+@done:  clc
+        rts
+
+; dir_collect: one pass of "$". .TS names fill the roster. The first
+; .TN that no .TS in this same pass matches is remembered, including
+; one that appears before its .TS and is cleared when that .TS arrives.
+dir_collect:
+        lda #0
+        sta stu_n
+        sta pend_on
+        sta stu_i
+        lda #LFN_DIR
+        ldx #DISK_DEV
+        ldy #SA_DIR
+        jsr SETLFS
+        lda #1
+        ldx #<dir_dollar
+        ldy #>dir_dollar
+        jsr SETNAM
+        jsr OPEN
+        jsr read_status
+        lda disk_code
+        beq @body
+        sec
+        rts
+@body:  ldx #LFN_DIR
+        jsr CHKIN
+        jsr CHRIN
+        jsr CHRIN
+@line:  jsr READST
+        and #(1 << 6)           ; 64, directory ended
+        bne @end
+        jsr CHRIN
+        sta dos_dig
+        jsr READST
+        and #(1 << 6)           ; 64, directory ended
+        bne @end
+        jsr CHRIN
+        ora dos_dig
+        beq @end
+        jsr CHRIN
+        jsr CHRIN
+        lda #0
+        sta dir_len
+        sta dir_quo
+        lda #80
+        sta cmd_len
+@char:  dec cmd_len
+        beq @eol
+        jsr READST
+        and #(1 << 6)           ; 64, stop on end
+        bne @eol
+        jsr CHRIN
+        cmp #0
+        beq @eol
+        ldx dir_quo
+        bne @in
+        cmp #$22
+        bne @char
+        lda #1
+        sta dir_quo
+        jmp @char
+@in:    cmp #$22
+        beq @shut
+        ldx dir_quo
+        cpx #2
+        beq @char
+        ldx dir_len
+        cpx #16
+        bcs @char
+        sta dir_name,x
+        inc dir_len
+        jmp @char
+@shut:  lda #2
+        sta dir_quo
+        jmp @char
+@eol:   jsr trim_name
+        jsr consider
+        inc stu_i
+        beq @end
+        jmp @line
+@end:   jsr CLRCHN
+        lda #LFN_DIR
+        jsr CLOSE
+        clc
+        rts
+
+; trim_name: directory quotes pad with $A0, and a short name may
+; also carry spaces.
+trim_name:
+        ldx dir_len
+        beq @out
+@t:     lda dir_name - 1,x
+        cmp #$a0
+        beq @drop
+        cmp #$20
+        beq @drop
+        stx dir_len
+@out:   rts
+@drop:  dex
+        bne @t
+        stx dir_len
+        rts
+
+; consider: base name is 1..12, then .TS or .TN. Anything else,
+; including the disk header, is not a student.
+consider:
+        lda dir_len
+        cmp #4
+        bcc @out
+        ldx dir_len
+        dex
+        lda dir_name,x
+        sta dos_dig
+        dex
+        lda dir_name,x
+        cmp #'T'
+        bne @out
+        dex
+        lda dir_name,x
+        cmp #'.'
+        bne @out
+        cpx #1
+        bcc @out
+        cpx #(STU_NAME_MAX + 1)
+        bcs @out
+        stx dir_len
+        lda dos_dig
+        cmp #'S'
+        beq @ts
+        cmp #'N'
+        beq @tn
+@out:   rts
+@ts:    jsr pend_clear
+        ldx stu_n
+        cpx #STU_SLOTS
+        bcs @out
+        jsr copy_slot
+        inc stu_n
+        rts
+@tn:    jsr in_roster
+        bcs @out
+        lda pend_on
+        bne @out
+        ldx dir_len
+        stx pend_len
+        ldy #0
+@copy:  cpy dir_len
+        beq @on
+        lda dir_name,y
+        sta pend_name,y
+        iny
+        bne @copy
+@on:    lda #1
+        sta pend_on
+        rts
+
+; pend_clear: a .TS later in this pass retires the pending .TN.
+pend_clear:
+        lda pend_on
+        beq @no
+        lda pend_len
+        cmp dir_len
+        bne @no
+        jsr same_pend
+        bcc @no
+        lda #0
+        sta pend_on
+@no:    rts
+
+; same_pend: carry set when pend_name equals the base name in dir_name.
+same_pend:
+        ldy #0
+@c:     cpy dir_len
+        beq @yes
+        lda dir_name,y
+        cmp pend_name,y
+        bne @no
+        iny
+        bne @c
+@yes:   sec
+        rts
+@no:    clc
+        rts
+
+; in_roster: carry set when this base name is already a .TS this pass.
+in_roster:
+        ldx #0
+@c:     cpx stu_n
+        beq @no
+        lda stu_len,x
+        cmp dir_len
+        bne @next
+        jsr slot_eq
+        bcs @yes
+@next:  inx
+        bne @c
+@no:    clc
+        rts
+@yes:   sec
+        rts
+
+; slot_eq: carry set when slot X matches dir_name.
+slot_eq:
+        jsr times12
+        clc
+        adc #<stu_names
+        sta ptr
+        lda #>stu_names
+        adc #0
+        sta ptr + 1
+        ldy #0
+@c:     cpy dir_len
+        beq @yes
+        lda (ptr),y
+        cmp dir_name,y
+        bne @no
+        iny
+        bne @c
+@yes:   sec
+        rts
+@no:    clc
+        rts
+
+; copy_slot: the base name just accepted, into the next roster row.
+copy_slot:
+        lda dir_len
+        sta stu_len,x
+        jsr times12
+        clc
+        adc #<stu_names
+        sta ptr
+        lda #>stu_names
+        adc #0
+        sta ptr + 1
+        ldy #0
+@c:     cpy dir_len
+        beq @out
+        lda dir_name,y
+        sta (ptr),y
+        iny
+        bne @c
+@out:   rts
+
+; copy_sel: menu_sel's roster row becomes the filename.
+copy_sel:
+        ldx menu_sel
+        lda stu_len,x
+        sta name_len
+        jsr times12
+        clc
+        adc #<stu_names
+        sta ptr
+        lda #>stu_names
+        adc #0
+        sta ptr + 1
+        ldy #0
+@c:     cpy name_len
+        beq @out
+        lda (ptr),y
+        sta stu_name,y
+        iny
+        bne @c
+@out:   rts
+
+; show_who: read the disk, then the list. A disk error still draws
+; New student so the screen is not a blank dead end.
+show_who:
+        jsr trav_off
+        jsr plain_palette
+        jsr clear_display
+        jsr stu_catalog
+        jsr draw_who
+        jsr disk_msg
+        jmp flush_queue
+
+; draw_who: students at WHO_ROW0 stepping by two, then New student.
+draw_who:
+        lda #<who_title
+        sta ptr
+        lda #>who_title
+        sta ptr + 1
+        lda #MENU_TITLE_ROW
+        sta draw_row
+        lda #WHO_TITLE_COL
+        sta draw_col
+        lda #WHO_TITLE_LEN
+        sta draw_len
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda #0
+        sta menu_count
+        sta menu_sel
+        ldx #0
+@slot:  cpx stu_n
+        beq @new
+        jsr times12
+        clc
+        adc #<stu_names
+        sta ptr
+        lda #>stu_names
+        adc #0
+        sta ptr + 1
+        lda ptr
+        sta menu_lo,x
+        lda ptr + 1
+        sta menu_hi,x
+        lda stu_len,x
+        sta menu_len,x
+        txa
+        asl
+        clc
+        adc #WHO_ROW0
+        sta menu_row,x
+        lda #MENU_ITEM_COL
+        sta menu_col,x
+        inc menu_count
+        inx
+        bne @slot
+@new:   lda #<who_new
+        sta menu_lo,x
+        lda #>who_new
+        sta menu_hi,x
+        lda #NEW_LEN
+        sta menu_len,x
+        txa
+        asl
+        clc
+        adc #WHO_ROW0
+        sta menu_row,x
+        lda #MENU_ITEM_COL
+        sta menu_col,x
+        inc menu_count
+        lda #SCR_WHO
+        sta screen_id
+        jmp draw_items
+
+; who_pick: the last row is New student. A full list refuses another.
+who_pick:
+        lda menu_sel
+        cmp stu_n
+        bne @load
+        lda stu_n
+        cmp #STU_SLOTS
+        bcc @name
+        lda #ERR_FULL
+        sta disk_err
+        jmp disk_msg
+@name:  jmp show_name
+@load:  jsr stu_load
+        bcs @bad
+        jmp show_menu
+@bad:   jmp disk_msg
+
+; show_name: empty buffer. DEL works here; a lesson still ignores it.
+show_name:
+        jsr trav_off
+        jsr plain_palette
+        jsr clear_display
+        lda #0
+        sta name_len
+        sta disk_err
+        lda #<who_new
+        sta ptr
+        lda #>who_new
+        sta ptr + 1
+        lda #MENU_TITLE_ROW
+        sta draw_row
+        lda #NEW_TITLE_COL
+        sta draw_col
+        lda #NEW_LEN
+        sta draw_len
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda #<name_hint
+        sta ptr
+        lda #>name_hint
+        sta ptr + 1
+        lda #NAME_HINT_ROW
+        sta draw_row
+        lda #NAME_HINT_COL
+        sta draw_col
+        lda #NAME_HINT_LEN
+        sta draw_len
+        lda #COL_HINT
+        sta draw_ink
+        jsr draw_text
+        lda #SCR_NAME
+        sta screen_id
+        jsr draw_name
+        jmp flush_queue
+
+; name_event: letters, digits, space, and a period. Anything else
+; is ignored, so a comma never reaches the DOS name.
+name_event:
+        cmp #EV_DEL
+        bne @ok
+        jmp name_del
+@ok:    cmp #EV_OK
+        bne @back
+        jmp name_accept
+@back:  cmp #EV_BACK
+        bne @glyph
+        jmp show_who
+@glyph: cmp #$80
+        bcs @ignore
+        jmp name_char
+@ignore:
+        rts
+
+name_del:
+        lda name_len
+        beq @out
+        dec name_len
+        jsr draw_name
+@out:   rts
+
+; name_char: fold a-z up. The screen code is already the PETSCII byte
+; this font uses, so the same bytes go to the directory later.
+name_char:
+        cmp #$61
+        bcc @test
+        cmp #$7b
+        bcs @test
+        sec
+        sbc #$20
+@test:  cmp #$41
+        bcc @num
+        cmp #$5b
+        bcc @take
+@num:   cmp #$30
+        bcc @sp
+        cmp #$3a
+        bcc @take
+@sp:    cmp #$20
+        beq @take
+        cmp #$2e
+        bne @out
+@take:  ldx name_len
+        cpx #STU_NAME_MAX
+        bcs @out
+        sta stu_name,x
+        inc name_len
+        jmp draw_name
+@out:   rts
+
+; name_accept: empty and duplicate names stay on this screen.
+; A save that fails does not leave the new student selected.
+name_accept:
+        lda name_len
+        bne @dup
+        lda #ERR_NEED
+        sta disk_err
+        jmp disk_msg
+@dup:   jsr name_taken
+        bcc @make
+        lda #ERR_TAKEN
+        sta disk_err
+        jmp disk_msg
+@make:  jsr stu_fresh
+        jsr stu_save
+        bcc @menu
+        lda #0
+        sta stu_on
+        jmp disk_msg
+@menu:  jmp show_menu
+
+; name_taken: carry set when stu_name matches a roster row.
+name_taken:
+        ldx #0
+@c:     cpx stu_n
+        beq @no
+        lda stu_len,x
+        cmp name_len
+        bne @next
+        jsr name_eq
+        bcs @yes
+@next:  inx
+        bne @c
+@no:    clc
+        rts
+@yes:   sec
+        rts
+
+name_eq:
+        jsr times12
+        clc
+        adc #<stu_names
+        sta ptr
+        lda #>stu_names
+        adc #0
+        sta ptr + 1
+        ldy #0
+@c:     cpy name_len
+        beq @yes
+        lda (ptr),y
+        cmp stu_name,y
+        bne @no
+        iny
+        bne @c
+@yes:   sec
+        rts
+@no:    clc
+        rts
+
+; draw_name: the cells typed so far, and a cursor in the next one.
+draw_name:
+        lda #NAME_ROW
+        jsr blank_row
+        lda name_len
+        beq @cur
+        lda #<stu_name
+        sta ptr
+        lda #>stu_name
+        sta ptr + 1
+        lda #NAME_ROW
+        sta draw_row
+        lda #NAME_COL
+        sta draw_col
+        lda name_len
+        sta draw_len
+        lda #COL_TEXT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+@cur:   lda name_len
+        cmp #STU_NAME_MAX
+        bcs @out
+        lda #NAME_ROW
+        jsr row_addr
+        lda cptr
+        clc
+        adc #NAME_COL
+        adc name_len
+        sta cptr
+        bcc @nc
+        inc cptr + 1
+@nc:    lda #CURSOR_CH
+        ldy #0
+        sta (cptr),y
+@out:   rts
+
+; disk_msg: row 22, red. Success leaves the screen alone so a map
+; row is not wiped after a save.
+disk_msg:
+        lda disk_err
+        beq @out
+        cmp #DOS_PROTECT
+        bne @full
+        lda #<msg_protect
+        ldx #>msg_protect
+        ldy #MSG_PROTECT_LEN
+        jmp @draw
+@full:  cmp #DOS_FULL
+        bne @none
+        lda #<msg_full
+        ldx #>msg_full
+        ldy #MSG_FULL_LEN
+        jmp @draw
+@none:  cmp #DOS_NODISK
+        bne @need
+        lda #<msg_nodisk
+        ldx #>msg_nodisk
+        ldy #MSG_NODISK_LEN
+        jmp @draw
+@need:  cmp #ERR_NEED
+        bne @taken
+        lda #<msg_need
+        ldx #>msg_need
+        ldy #MSG_NEED_LEN
+        jmp @draw
+@taken: cmp #ERR_TAKEN
+        bne @list
+        lda #<msg_taken
+        ldx #>msg_taken
+        ldy #MSG_TAKEN_LEN
+        jmp @draw
+@list:  cmp #ERR_FULL
+        bne @err
+        lda #<msg_list
+        ldx #>msg_list
+        ldy #MSG_LIST_LEN
+        jmp @draw
+@err:   lda #<msg_error
+        ldx #>msg_error
+        ldy #MSG_ERR_LEN
+@draw:  sta ptr
+        stx ptr + 1
+        sty draw_len
+        lda #DISK_MSG_ROW
+        jsr blank_row
+        lda #DISK_MSG_ROW
+        sta draw_row
+        lda #DISK_MSG_COL
+        sta draw_col
+        lda #LES_BAD
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jmp draw_text
+@out:   rts

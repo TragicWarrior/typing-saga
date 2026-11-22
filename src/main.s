@@ -57,11 +57,11 @@ dbg_psync:      .res 1          ; non-zero: capture pots, do not move
 screen_id:      .res 1
 menu_sel:       .res 1
 menu_count:     .res 1
-menu_lo:        .res 4
-menu_hi:        .res 4
-menu_len:       .res 4
-menu_row:       .res 4
-menu_col:       .res 4
+menu_lo:        .res 8
+menu_hi:        .res 8
+menu_len:       .res 8
+menu_row:       .res 8
+menu_col:       .res 8
 draw_row:       .res 1
 draw_col:       .res 1
 draw_len:       .res 1
@@ -155,7 +155,10 @@ handle_event:
         beq @type
         cpx #SCR_LESSON
         beq @lesson
-        jmp nav_event
+        cpx #SCR_NAME
+        bne @nav
+        jmp name_event
+@nav:   jmp nav_event
 @type:  cmp #EV_BACK
         bne @keys
         jmp show_menu
@@ -175,12 +178,15 @@ handle_event:
 @ignore:
         rts
 
-; clear_bss: two pages. The lesson state sits past the first $100.
+; clear_bss: four pages. The student file sits past $0500 and ends
+; before the packed load word at $07FF.
 clear_bss:
         ldx #0
         lda #0
 @c:     sta $0400,x
         sta $0500,x
+        sta $0600,x
+        sta $0700,x
         inx
         bne @c
         rts
@@ -190,6 +196,7 @@ clear_bss:
 .include "ui.s"
 .include "map.s"
 .include "lesson.s"
+.include "student.s"
 
 .segment "RODATA"
 

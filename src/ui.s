@@ -393,15 +393,15 @@ nav_down:
 nav_ok:
         lda screen_id
         cmp #SCR_TITLE
-        beq @menu
+        beq @who
         jmp activate
-@menu:  jmp show_menu
+@who:   jmp show_who
 
 nav_click:
         lda screen_id
         cmp #SCR_TITLE
         bne @item
-        jmp show_menu
+        jmp show_who
 @item:  jsr pointer_on_sel
         bcc @out
         jmp activate
@@ -452,10 +452,16 @@ nav_back:
         lda screen_id
         cmp #SCR_MENU
         bne @set
-        jmp show_title
+        jmp show_who
 @set:   cmp #SCR_SETTINGS
-        bne @map
+        bne @who
         jmp show_menu
+@who:   cmp #SCR_WHO
+        bne @name
+        jmp show_title
+@name:  cmp #SCR_NAME
+        bne @map
+        jmp show_who
 @map:   cmp #SCR_MAP
         bne @away
         jmp leave_map
@@ -482,11 +488,16 @@ activate:
 @settings:
         jmp show_settings
 @set:   cmp #SCR_SETTINGS
-        bne @tun
+        bne @who
         lda menu_sel
         sta layout_mode
         sta prog_layout
-        jmp draw_items
+        jsr stu_save
+        jsr draw_items
+        jmp disk_msg
+@who:   cmp #SCR_WHO
+        bne @tun
+        jmp who_pick
 @tun:   cmp #SCR_TUNNEL
         bne @res
         jmp tunnel_go

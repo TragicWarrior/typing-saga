@@ -36,7 +36,9 @@ leave_map:
         lda map_node
         sta prog_node
         jsr trav_off
-        jmp show_menu
+        jsr stu_save
+        jsr show_menu
+        jmp disk_msg
 
 ; load_zone: unpack prog_zone if that file is not already resident.
 ; The raster IRQ is off across KERNAL LOAD. The scan writes $DC00,
@@ -913,7 +915,9 @@ tunnel_go:
         lda #NODE_NONE
         sta prog_node
         jsr load_zone
-        jmp show_map
+        jsr stu_save
+        jsr show_map
+        jmp disk_msg
 
 ; poll_pass: dbg_pass marks the stop under the traveller when that
 ; stop is the next one. dbg_stars is clamped to 0..3. Passing the
@@ -965,5 +969,7 @@ poll_pass:
         lda #NODE_NONE
         sta prog_node
         jsr load_zone
-@show:  jmp show_map
+@show:  jsr stu_save
+        jsr show_map
+        jmp disk_msg
 @out:   rts
