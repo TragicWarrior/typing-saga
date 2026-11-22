@@ -7,6 +7,7 @@ ui_title:       .byte "TYPING SAGA"
 ui_press:       .byte "PRESS RETURN OR CLICK"
 ui_start:       .byte "Start"
 ui_settings:    .byte "Settings"
+ui_print:       .byte "Print report card"
 ui_set_name:    .byte "SETTINGS"
 ui_pc:          .byte "Mimic PC layout (default)"
 ui_c64:         .byte "Use C64 layout"
@@ -247,7 +248,7 @@ show_menu:
         lda #0
         sta draw_rev
         jsr draw_text
-        lda #2
+        lda #3
         sta menu_count
         lda #0
         sta menu_sel
@@ -271,6 +272,16 @@ show_menu:
         sta menu_row + 1
         lda #MENU_ITEM_COL
         sta menu_col + 1
+        lda #<ui_print
+        sta menu_lo + 2
+        lda #>ui_print
+        sta menu_hi + 2
+        lda #MENU_PRINT_LEN
+        sta menu_len + 2
+        lda #MENU_ITEM2_ROW
+        sta menu_row + 2
+        lda #MENU_ITEM_COL
+        sta menu_col + 2
         lda #SCR_MENU
         sta screen_id
         jsr draw_items
@@ -483,10 +494,12 @@ activate:
         cmp #SCR_MENU
         bne @set
         lda menu_sel
-        bne @settings
-        jmp enter_map
-@settings:
+        beq @map
+        cmp #1
+        bne @print
         jmp show_settings
+@map:   jmp enter_map
+@print: jmp print_card
 @set:   cmp #SCR_SETTINGS
         bne @who
         lda menu_sel

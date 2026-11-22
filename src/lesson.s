@@ -37,8 +37,10 @@ dbg_time:       .res 1
 dbg_secs:       .res 2
 key_now:        .res 64
 key_all:        .res 64
+sess_keys:      .res 64
 sess_n:         .res 1
 sess_log:       .res 40
+sess_prior:     .res 8
 les_mark:       .res 30
 wch:            .res 3
 wcnt:           .res 3
@@ -193,8 +195,12 @@ note_error:
         beq @out
         lda key_now,x
         cmp #$ff
-        beq @all
+        beq @sess
         inc key_now,x
+@sess:  lda sess_keys,x
+        cmp #$ff
+        beq @all
+        inc sess_keys,x
 @all:   lda key_all,x
         cmp #$ff
         beq @out
@@ -301,6 +307,8 @@ lesson_commit:
         jmp disk_msg
 
 ; log_attempt: eight records of zone, stop, net, accuracy, stars.
+; sess_prior keeps the file's best net for that stop from before this
+; commit. stu_note fills it while the old best is still in best_wpm.
 log_attempt:
         lda sess_n
         cmp #SESS_KEEP
@@ -311,6 +319,12 @@ log_attempt:
         inx
         cpx #(SESS_KEEP - 1) * SESS_SIZE
         bne @sh
+        ldx #0
+@sp:    lda sess_prior + 1,x
+        sta sess_prior,x
+        inx
+        cpx #SESS_KEEP - 1
+        bne @sp
         dec sess_n
 @at:    lda sess_n
         asl
@@ -328,7 +342,25 @@ log_attempt:
         sta sess_log + 3,x
         lda sess_stars
         sta sess_log + 4,x
+        ldx sess_n
+        lda #0
+        sta sess_prior,x
         inc sess_n
+        rts
+
+; clear_sess: a new student does not inherit the previous session.
+clear_sess:
+        ldx #0
+        lda #0
+@k:     sta sess_keys,x
+        inx
+        cpx #KEY_ERR_N
+        bne @k
+        ldx #0
+@p:     sta sess_prior,x
+        inx
+        cpx #SESS_KEEP
+        bne @p
         rts
 
 ; find_text: carry set when les_ptr / les_len match this stop and layout.
@@ -1386,6 +1418,14 @@ hud_ink_a:
 
 ; worst_keys: the three expected keys missed most often this attempt.
 worst_keys:
+        lda #<key_now
+        sta ptr
+        lda #>key_now
+        sta ptr + 1
+        jmp worst_scan
+
+; worst_scan: ptr is 64 counts. An earlier index keeps a tie.
+worst_scan:
         lda #0
         sta wcnt
         sta wcnt + 1
@@ -1394,8 +1434,8 @@ worst_keys:
         sta wch
         sta wch + 1
         sta wch + 2
-        ldx #0
-@k:     lda key_now,x
+        ldy #0
+@k:     lda (ptr),y
         beq @next
         cmp wcnt
         bcc @s2
@@ -1411,6 +1451,8 @@ worst_keys:
         sta wch + 1
         pla
         sta wcnt
+        tya
+        tax
         jsr key_glyph
         sta wch
         jmp @next
@@ -1424,6 +1466,8 @@ worst_keys:
         sta wch + 2
         pla
         sta wcnt + 1
+        tya
+        tax
         jsr key_glyph
         sta wch + 1
         jmp @next
@@ -1431,10 +1475,12 @@ worst_keys:
         bcc @next
         beq @next
         sta wcnt + 2
+        tya
+        tax
         jsr key_glyph
         sta wch + 2
-@next:  inx
-        cpx #64
+@next:  iny
+        cpy #KEY_ERR_N
         bne @k
         rts
 

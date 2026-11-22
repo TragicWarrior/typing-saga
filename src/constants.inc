@@ -187,8 +187,10 @@ MENU_ITEM_COL   = 4
 MENU_HIT_W      = 28
 MENU_ITEM0_ROW  = 8
 MENU_ITEM1_ROW  = 10
+MENU_ITEM2_ROW  = 12
 MENU_START_LEN  = 5
 MENU_SET_LEN    = 8
+MENU_PRINT_LEN  = 17
 SET_PC_LEN      = 25
 SET_C64_LEN     = 14
 
@@ -401,3 +403,28 @@ LFN_DATA        = 3
 LFN_CMD         = 15
 SA_DIR          = 0
 SA_DATA         = 2
+
+; Printer. Device 4 is the MPS-801 / 1525. Secondary address 7 selects
+; cursor-down mode, which is upper and lower case. Address 0 is the
+; uppercase/graphics set. Logical file 4 is not a disk channel.
+; The report stops after PRN_CAP characters so a stuck status returns.
+PRN_DEV         = 4
+PRN_SA          = 7
+PRN_LFN         = 4
+PRN_CAP         = 240
+MSG_PRINTED_LEN = 7
+MSG_NOPRN_LEN   = 10
+LAY_PC_LEN      = 15
+LAY_C64_LEN     = 14
+
+; Letter grade of the session's best attempt. Both the net WPM and the
+; accuracy have to clear the line, same rule as the stars. A miss on
+; the higher line can still earn the line below.
+GRADE_A_WPM     = 40
+GRADE_A_ACC     = 98
+GRADE_B_WPM     = 30
+GRADE_B_ACC     = 95
+GRADE_C_WPM     = 20
+GRADE_C_ACC     = 90
+GRADE_D_WPM     = 10
+GRADE_D_ACC     = 80

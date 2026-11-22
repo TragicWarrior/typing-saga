@@ -184,6 +184,7 @@ stu_fresh:
         sta prog_layout
         sta layout_mode
         sta sess_n
+        jsr clear_sess
         lda #1
         sta prog_zone
         sta stu_on
@@ -242,7 +243,12 @@ stu_note:
         cmp #KEY_ERR_N
         bcs @out
         tax
-        lda sess_net
+        ldy sess_n
+        beq @best
+        dey
+        lda best_wpm,x
+        sta sess_prior,y
+@best:  lda sess_net
         cmp best_wpm,x
         bcc @acc
         beq @acc
@@ -352,6 +358,7 @@ stu_load:
         sta stu_on
         lda #0
         sta sess_n
+        jsr clear_sess
         lda prog_layout
         sta layout_mode
         jsr sync_keys

@@ -192,8 +192,10 @@ class Monitor:
 class Emulator:
     """x64sc on a private Xvfb display. No window on the desktop."""
 
-    def __init__(self, disk):
+    def __init__(self, disk, printer=False):
         self.disk = os.path.abspath(disk)
+        self.printer = printer
+        self.print_path = os.path.join(ROOT, "build", "print", "device4.txt")
         self.xvfb = None
         self.vice = None
         self.log = None
@@ -216,15 +218,29 @@ class Emulator:
         env["GDK_BACKEND"] = "x11"
         log_path = os.path.join(ROOT, "build", "vice-test.log")
         self.log = open(log_path, "w")
+        cmd = ["x64sc", "-ntsc", "+sound", "+confirmonexit",
+               "-warp", "-autostart-warp",
+               "-remotemonitor",
+               "-remotemonitoraddress", "ip4://127.0.0.1:%d" % PORT,
+               "+drive8truedrive", "-virtualdev8", "-iecdevice8",
+               "-attach8rw",
+               "-autostartprgmode", "1"]
+        if self.printer:
+            # Same device-4 text file play.sh --printer asks VICE for.
+            os.makedirs(os.path.dirname(self.print_path), exist_ok=True)
+            try:
+                os.remove(self.print_path)
+            except FileNotFoundError:
+                pass
+            # -device4 1 is the filesystem printer. VICE 3.9 leaves it
+            # off the bus until -iecdevice4, so OPEN looks fine and
+            # CHKOUT then reports device not present.
+            cmd += ["-device4", "1", "-iecdevice4", "-pr4drv", "ascii",
+                    "-pr4output", "text", "-pr4txtdev", "0",
+                    "-prtxtdev1", self.print_path]
+        cmd.append(self.disk)
         self.vice = subprocess.Popen(
-            ["x64sc", "-ntsc", "+sound", "+confirmonexit",
-             "-warp", "-autostart-warp",
-             "-remotemonitor",
-             "-remotemonitoraddress", "ip4://127.0.0.1:%d" % PORT,
-             "+drive8truedrive", "-virtualdev8", "-iecdevice8",
-             "-attach8rw",
-             "-autostartprgmode", "1", self.disk],
-            stdout=self.log, stderr=subprocess.STDOUT, env=env, cwd=ROOT)
+            cmd, stdout=self.log, stderr=subprocess.STDOUT, env=env, cwd=ROOT)
 
     def _start_xvfb(self):
         if not shutil.which("Xvfb"):
@@ -442,6 +458,87 @@ def c1541_dir(path):
     return proc.stdout
 
 
+REPORT_TEXT = (
+    "TYPING SAGA REPORT CARD\n"
+    "NAME ADA\n"
+    "SESSION 4\n"
+    "LAYOUT Mimic PC layout\n"
+    "Z1 S1 NET 36 ACC 97 **\n"
+    "Z1 S2 NET 20 ACC 90 *\n"
+    "BEST 36\n"
+    "GRADE B\n"
+    "WORST f d\n"
+    "CHANGE +6\n"
+)
+
+
+def check_report(mon, lab, c, by_name, check):
+    """STOP back to the menu, poke this session, and print the card.
+
+    show_map replaces NODE_NONE with the start cell, and leave_map
+    saves that cell. Restore the sentinel first so ADA.TS stays the
+    lesson result. The session pokes happen after that save.
+    """
+    mon.poke_many([(lab["map_node"], 0xFF)])
+    tap(mon, lab, by_name["stop"])
+    item = peek_chars(mon, cell_addr(
+        c, c["MENU_ITEM2_ROW"], c["MENU_ITEM_COL"]), c["MENU_PRINT_LEN"])
+    check("report_menu",
+          mon.peek(lab["screen_id"])[0] == c["SCR_MENU"]
+          and mon.peek(lab["menu_sel"])[0] == 0
+          and item == b"Print report card",
+          "id=%d sel=%d %r" % (
+              mon.peek(lab["screen_id"])[0],
+              mon.peek(lab["menu_sel"])[0], item))
+    plain = mon.peek(lab["pc_plain"], 64)
+    try:
+        fi = plain.index(ord("f"))
+        di = plain.index(ord("d"))
+    except ValueError:
+        check("report_keys", False, "pc_plain has no f/d")
+        return
+    counts = bytearray(64)
+    counts[fi] = 3
+    counts[di] = 1
+    mon.poke_many([
+        (lab["sess_n"], 2),
+        (lab["sess_log"], bytes([
+            1, 1, 36, 97, 2,
+            1, 2, 20, 90, 1,
+        ])),
+        (lab["sess_prior"], bytes([30, 0, 0, 0, 0, 0, 0, 0])),
+        (lab["sessions"], bytes([4, 0])),
+        (lab["layout_mode"], 0),
+        (lab["sess_keys"], bytes(counts)),
+    ])
+    tap(mon, lab, by_name["cud"])
+    tap(mon, lab, by_name["cud"])
+    check("report_sel", mon.peek(lab["menu_sel"])[0] == 2,
+          "sel=%d" % mon.peek(lab["menu_sel"])[0])
+    tap(mon, lab, by_name["return"])
+    banner = peek_chars(mon, cell_addr(
+        c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), c["MSG_PRINTED_LEN"])
+    ink = cell_ink(mon, c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"])
+    check("report_printed",
+          mon.peek(lab["screen_id"])[0] == c["SCR_MENU"]
+          and banner == b"PRINTED" and ink == c["LES_OK"],
+          "id=%d %r ink=%d" % (
+              mon.peek(lab["screen_id"])[0], banner, ink))
+
+
+def check_report_file(check):
+    """VICE's ascii driver writes the page as the printer channel closes."""
+    path = os.path.join(ROOT, "build", "print", "device4.txt")
+    try:
+        raw = open(path, "rb").read()
+    except OSError as exc:
+        check("report_page", False, str(exc))
+        return
+    text = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n").decode("latin1")
+    check("report_page", text.strip("\n") == REPORT_TEXT.strip("\n"),
+          repr(raw[:400]))
+
+
 def check_student_disk(disk, lab, c, by_name, check):
     """The suite leaves ADA.TS. Final zone is 1: the last save is the
     tunnel home. Passed stops, the lesson-1 scores, and one session
@@ -490,6 +587,18 @@ def check_student_disk(disk, lab, c, by_name, check):
                   mon.peek(lab["screen_id"])[0],
                   mon.peek(lab["prog_zone"])[0],
                   mon.peek(lab["prog_passed"])[0]))
+        tap(mon, lab, by_name["cud"])
+        tap(mon, lab, by_name["cud"])
+        tap(mon, lab, by_name["return"])
+        missing = peek_chars(mon, cell_addr(
+            c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), c["MSG_NOPRN_LEN"])
+        check("report_none",
+              mon.peek(lab["screen_id"])[0] == c["SCR_MENU"]
+              and mon.peek(lab["menu_sel"])[0] == 2
+              and missing == b"NO PRINTER",
+              "id=%d sel=%d %r" % (
+                  mon.peek(lab["screen_id"])[0],
+                  mon.peek(lab["menu_sel"])[0], missing))
     time.sleep(0.5)
     done = c1541_dir(disk).lower()
     check("dir_recovered",
@@ -504,7 +613,9 @@ def main():
                  "mouse_x", "mouse_y", "map_node", "prog_zone",
                  "prog_passed", "dbg_pass", "dbg_stars",
                  "sess_gross", "sess_net", "sess_acc", "sess_stars",
-                 "les_errors", "dbg_time", "dbg_secs", "name_len"):
+                 "les_errors", "dbg_time", "dbg_secs", "name_len",
+                 "sess_n", "sess_log", "sess_prior", "sess_keys",
+                 "sessions", "pc_plain", "stu_name"):
         if name not in lab:
             raise SystemExit("label file has no %s" % name)
     c = consts.load()
@@ -533,7 +644,7 @@ def main():
         check("student_py", False, str(exc))
         return 1
 
-    with Emulator(disk) as mon:
+    with Emulator(disk, printer=True) as mon:
         ready = wait_ready(mon, lab)
         if ready is not True:
             try:
@@ -1071,7 +1182,9 @@ def main():
               "zone=%d bg=%d %r node=%d" % (
                   mon.peek(lab["prog_zone"])[0], vic_color(mon, 0xD021),
                   meadow, mon.peek(lab["map_node"])[0]))
+        check_report(mon, lab, c, by_name, check)
 
+    check_report_file(check)
     if not fails:
         time.sleep(0.5)
         check_student_disk(disk, lab, c, by_name, check)

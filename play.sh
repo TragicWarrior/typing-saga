@@ -48,8 +48,12 @@ if [ "$mouse" = 1 ]; then
 fi
 if [ "$printer" = 1 ]; then
     mkdir -p "$HERE/build/print"
+    # -device4 1 selects the filesystem printer. On VICE 3.9 that
+    # printer stays off the IEC bus until -iecdevice4, so CHKOUT
+    # reports device not present.
     args+=(
         -device4 1
+        -iecdevice4
         -pr4drv ascii
         -pr4output text
         -pr4txtdev 0

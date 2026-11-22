@@ -197,6 +197,7 @@ clear_bss:
 .include "map.s"
 .include "lesson.s"
 .include "student.s"
+.include "print.s"
 
 .segment "RODATA"
 
