@@ -664,8 +664,17 @@ def main():
         kb_off = c["KB_ROW"] * 40
         kb = mon.peek(c["COLORRAM"] + kb_off, 400)
         want = list(color_bin[kb_off:kb_off + 400])
+        # Lesson open holds the next key down. Its hires legend keeps the
+        # finger ink; the three multicolor cells become the black face.
+        # Every other keyboard cell still matches the baked picture.
+        prompt = by_name["F"]
+        lit = (1 << 3) | c["LIT_FACE"]
+        for off, col in prompt["cells"]:
+            rel = off - kb_off
+            if 0 <= rel < len(want) and (col & 8):
+                want[rel] = lit
         got = [byte & 0x0F for byte in kb]
-        bad = sum(1 for a, b in zip(got, want) if a != b)
+        bad = [(i, a, b) for i, (a, b) in enumerate(zip(got, want)) if a != b]
         inks = (c["COL_INDEX"] == 7 and c["COL_MIDDLE"] == 3
                 and c["COL_RING"] == 5 and c["COL_PINKY"] == 1
                 and c["COL_THUMB"] == 4)
@@ -673,25 +682,25 @@ def main():
         space = by_name["space"]
         space_ink = next(col for _off, col in space["cells"] if col & 8) & 7
         check("finger_colors",
-              bad == 0 and inks and letter["cells"][0][1] == c["COL_PINKY"]
+              len(bad) == 0 and inks and letter["cells"][0][1] == c["COL_PINKY"]
               and space_ink == c["COL_THUMB"]
               and mon.peek(lab["screen_id"])[0] == c["SCR_LESSON"],
-              "%d colour bytes differ" % bad)
+              "%d colour bytes differ %s" % (len(bad), bad[:6]))
 
-        status_addr = c["SCREEN"] + c["STATUS_ROW"] * 40 + c["STATUS_COL"]
-        pc_text = "Mimic PC layout (default)"
-        c64_text = "Use C64 layout".ljust(c["STATUS_LEN"])
-        status = mon.peek(status_addr, c["STATUS_LEN"])
         layout = mon.peek(lab["layout_mode"])[0]
         check("layout_pc", layout == 0, "mode=%d" % layout)
-        check("status_pc", bytes(status) == pc_text.encode(),
-              "got %r" % bytes(status))
-
-        tap(mon, lab, letter)
-        cell = mon.peek(text_at(c, 0, 0))[0]
-        cursor = mon.peek(text_at(c, 0, 1))[0]
-        check("echo_a", cell == ord("a") and cursor == c["CURSOR_CH"],
-              "cell=%d cursor=%d" % (cell, cursor))
+        lesson_text = gen_lessons.text_for(1, 1, "pc")
+        shown = peek_chars(
+            mon, cell_addr(c, c["LES_ROW0"], c["LES_COL"]),
+            min(c["LES_W"], len(lesson_text)))
+        check("lesson_text",
+              shown == lesson_text[:c["LES_W"]].encode(),
+              "got %r" % shown)
+        cur = mon.peek(cell_addr(c, c["LES_CUR_ROW"], c["LES_COL"]))[0]
+        check("lesson_cursor", cur == c["CURSOR_CH"], "cell=%d" % cur)
+        fkey = by_name["F"]
+        f_glyph = mon.peek(c["SCREEN"] + fkey["cells"][0][0])[0]
+        check("next_key", f_glyph == ord("F"), "glyph=%d" % f_glyph)
 
         legend_off, legend_col = letter["cells"][0]
         body_off, body_col = next(
@@ -724,31 +733,8 @@ def main():
               and dim_body == (body_col & 0x0F),
               "lit %d/%d g%d dim %d/%d g%d" % (
                   lit_legend, lit_body, lit_glyph, dim_legend, dim_body, dim_glyph))
-        # The hold above typed a second "a". Delete it so later cells line up.
-        tap(mon, lab, by_name["del"])
-
-        tap(mon, lab, by_name["2"], shift=1)
-        at_cell = mon.peek(text_at(c, 0, 1))[0]
-        check("echo_shift2_pc", at_cell == ord("@"), "cell=%d" % at_cell)
-
-        tap(mon, lab, by_name["del"])
-        after_del = mon.peek(text_at(c, 0, 1))[0]
-        kept = mon.peek(text_at(c, 0, 0))[0]
-        check("echo_del", kept == ord("a") and after_del == c["CURSOR_CH"],
-              "kept=%d cursor=%d" % (kept, after_del))
-
-        tap(mon, lab, by_name["return"])
-        row1 = mon.peek(text_at(c, 1, 0))[0]
-        check("echo_return", row1 == c["CURSOR_CH"], "cell=%d" % row1)
-
         colon = by_name["colon"]
         colon_addr = c["SCREEN"] + colon["cells"][0][0]
-        tap(mon, lab, colon)
-        semi = mon.peek(text_at(c, 1, 0))[0]
-        check("echo_colon_pc", semi == ord(";"), "cell=%d" % semi)
-
-        typed_png = os.path.join(shots, "04_typed.png")
-        check("shot_typed", shot(mon, typed_png), typed_png)
 
         tap(mon, lab, by_name["f1"])
         check("f1_ignored", mon.peek(lab["layout_mode"])[0] == 0,
@@ -779,19 +765,9 @@ def main():
         tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["return"])
         layout = mon.peek(lab["layout_mode"])[0]
-        status = bytes(mon.peek(status_addr, c["STATUS_LEN"]))
         legend = mon.peek(colon_addr)[0]
         check("layout_c64", layout == 1, "mode=%d" % layout)
-        check("status_c64", status == c64_text.encode(), "got %r" % status)
         check("legend_c64", legend == (ord(":") | 128), "glyph=%d" % legend)
-
-        tap(mon, lab, colon)
-        colon_c64 = mon.peek(text_at(c, 0, 0))[0]
-        check("echo_colon_c64", colon_c64 == ord(":"), "cell=%d" % colon_c64)
-
-        tap(mon, lab, by_name["2"], shift=1)
-        quote = mon.peek(text_at(c, 0, 1))[0]
-        check("echo_shift2_c64", quote == ord('"'), "cell=%d" % quote)
 
         c64_png = os.path.join(shots, "05_c64.png")
         check("shot_c64", shot(mon, c64_png), c64_png)
@@ -806,29 +782,50 @@ def main():
         tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["return"])
         layout = mon.peek(lab["layout_mode"])[0]
-        status = bytes(mon.peek(status_addr, c["STATUS_LEN"]))
         legend = mon.peek(colon_addr)[0]
         check("layout_pc_again", layout == 0, "mode=%d" % layout)
-        check("status_pc_again", status == pc_text.encode(), "got %r" % status)
         check("legend_pc_again", legend == (ord(";") | 128), "glyph=%d" % legend)
 
-        tap(mon, lab, by_name["stop"])
-        mon.poke_many([
-            (lab["dbg_stars"], 2),
-            (lab["dbg_pass"], 1),
-        ])
-        wait_frames(mon, lab, 8)
+        # One wrong key, then the drill. The debug clock is 10 seconds,
+        # so the grade matches gen_lessons.grade and not the CIA.
+        want = gen_lessons.grade(
+            len(lesson_text) + 1, len(lesson_text), 1, 10, 1)
+        type_drill(mon, lab, by_name, lesson_text, by_name["D"])
+        deadline = time.time() + 5
+        sid = 0
+        while time.time() < deadline:
+            sid = mon.peek(lab["screen_id"])[0]
+            if sid == c["SCR_RESULT"]:
+                break
+            time.sleep(0.05)
+        gross = mon.peek(lab["sess_gross"])[0]
+        net = mon.peek(lab["sess_net"])[0]
+        acc = mon.peek(lab["sess_acc"])[0]
+        stars_n = mon.peek(lab["sess_stars"])[0]
+        errs = mon.peek(lab["les_errors"])[0]
+        check("grade_lesson",
+              sid == c["SCR_RESULT"]
+              and gross == want["gross"] and net == want["net"]
+              and acc == want["acc"] and stars_n == want["stars"]
+              and errs == 1,
+              "id=%d gross=%d net=%d acc=%d stars=%d err=%d want %s" % (
+                  sid, gross, net, acc, stars_n, errs, want))
+        typed_png = os.path.join(shots, "04_typed.png")
+        check("shot_typed", shot(mon, typed_png), typed_png)
+        tap(mon, lab, by_name["return"])
         star_at = c["SCREEN"] + lesson["row"] * 40 + lesson["col"] + 1
         stars = mon.peek(star_at, 3)
         passed_ink = mon.peek(
             c["COLORRAM"] + lesson["row"] * 40 + lesson["col"])[0] & 15
         check("pass_stars",
-              mon.peek(lab["prog_passed"])[0] == 1
-              and bytes(stars[:2]) == bytes([c["STAR_CH"], c["STAR_CH"]])
-              and stars[2] != c["STAR_CH"]
+              mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
+              and mon.peek(lab["prog_passed"])[0] == 1
+              and stars_n >= 1
+              and bytes(stars[:stars_n]) == bytes([c["STAR_CH"]] * stars_n)
+              and (stars_n == 3 or stars[stars_n] != c["STAR_CH"])
               and passed_ink == c["COL_PASSED"],
               "passed=%d stars=%s ink=%d" % (
-                  mon.peek(lab["prog_passed"])[0], stars, passed_ink))
+                  mon.peek(lab["prog_passed"])[0], list(stars), passed_ink))
 
         tx = tunnel["col"] * 8 + 4
         ty = tunnel["row"] * 8 + 4

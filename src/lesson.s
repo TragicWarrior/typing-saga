@@ -166,7 +166,7 @@ lesson_type:
         jsr redraw
         jmp hud_draw
 @move:  lda les_pos
-        jsr mark_on
+        jsr err_on
         jmp @step
 @good:  jsr note_good
 @step:  inc les_pos
@@ -396,8 +396,12 @@ find_text:
 
 ; cur_char: A is the character under the cursor.
 cur_char:
+        lda les_ptr
+        sta ptr
+        lda les_ptr + 1
+        sta ptr + 1
         ldy les_pos
-        lda (les_ptr),y
+        lda (ptr),y
         rts
 
 ; redraw: two lines of LES_W and the cursor under the current column.
@@ -450,8 +454,12 @@ draw_line:
         bcc @have
         lda #$20
         jmp @put
-@have:  ldy clock_dig
-        lda (les_ptr),y
+@have:  lda les_ptr
+        sta ptr
+        lda les_ptr + 1
+        sta ptr + 1
+        ldy clock_dig
+        lda (ptr),y
 @put:   ldy draw_col
         iny
         sta (cptr),y
@@ -476,7 +484,7 @@ line_color:
         lda #LES_AHEAD
         jmp @ink
 @past:  lda clock_dig
-        jsr mark_test
+        jsr err_test
         bcs @bad
         lda #LES_OK
         jmp @ink
@@ -517,14 +525,14 @@ blank_row:
         bne @k
         rts
 
-; mark_on: set the bit for character A. mark_test: carry set when it is.
-mark_on:
+; err_on: set the bit for character A. err_test: carry set when it is.
+err_on:
         jsr mark_addr
         ora bit_tab,y
         sta les_mark,x
         rts
 
-mark_test:
+err_test:
         jsr mark_addr
         and bit_tab,y
         beq @no
