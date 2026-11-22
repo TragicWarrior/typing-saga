@@ -71,7 +71,7 @@ def _spec():
         ("restore", None, None, PINKY, "▪", "R", None, None, 0),
     ]
     arow = [
-        ("stop", 7, 7, PINKY, "▪", "▣", None, None, 0),
+        ("stop", 7, 7, PINKY, "▪", "▣", None, None, "back"),
         ("lock", None, None, PINKY, "⇪", "⇪", None, None, 0),
         ("A", 1, 2, PINKY, "A", "A", letter("A"), letter("A"), 0),
         ("S", 1, 5, RING, "S", "S", letter("S"), letter("S"), 0),
@@ -101,12 +101,12 @@ def _spec():
         ("dot", 5, 4, RING, ".", ".", ch(".", ">"), ch(".", ">"), 0),
         ("slash", 6, 7, PINKY, "/", "/", ch("/", "?"), ch("/", "?"), 0),
         ("rshift", 6, 4, PINKY, "⇧", "⇧", None, None, 0),
-        ("cud", 0, 7, PINKY, "↕", "↕", None, None, 0),
-        ("clr", 0, 2, PINKY, "↔", "↔", None, None, 0),
+        ("cud", 0, 7, PINKY, "↕", "↕", None, None, "cud"),
+        ("clr", 0, 2, PINKY, "↔", "↔", None, None, "clr"),
     ]
     space = [("space", 7, 4, THUMB, "", "", ch(" ", " "), ch(" ", " "), 0)]
     fkeys = [
-        ("f1", 0, 4, PINKY, "F1", "F1", None, None, "f1"),
+        ("f1", 0, 4, PINKY, "F1", "F1", None, None, 0),
         ("f3", 0, 5, PINKY, "F3", "F3", None, None, 0),
         ("f5", 0, 6, PINKY, "F5", "F5", None, None, 0),
         ("f7", 0, 3, PINKY, "F7", "F7", None, None, 0),
@@ -230,7 +230,7 @@ def build(over=None):
     _stamp(screen, color, c["STATUS_ROW"], c["STATUS_COL"],
            "Mimic PC layout (default)", c["COL_STATUS"])
     _stamp(screen, color, c["HINT_ROW"], c["HINT_COL"],
-           "F1 SWITCHES LAYOUT", c["COL_HINT"])
+           "RUN/STOP GOES BACK", c["COL_HINT"])
     stage = "STAGE 1"
     _stamp(screen, color, c["STAGE_ROW"], (40 - len(stage)) // 2, stage,
            c["COL_STAGE"])
@@ -238,25 +238,6 @@ def build(over=None):
         off = c["RULE_ROW"] * 40 + col
         screen[off] = glyphs.code_of("-")
         color[off] = c["COL_RULE"]
-    # One-row placeholder: sky, a sun, ground, a road.
-    art = c["ART_ROW"]
-    for col in range(2, 19):
-        off = art * 40 + col
-        screen[off] = glyphs.TILE_SUN if col == 9 else glyphs.TILE_SKY
-        ink = c["COL_TITLE"] if col == 9 else 6
-        color[off] = ink | 8
-    for col in range(19, 27):
-        off = art * 40 + col
-        screen[off] = glyphs.TILE_GND
-        color[off] = c["COL_MIDDLE"] | 8
-    for col in range(27, 34):
-        off = art * 40 + col
-        screen[off] = glyphs.TILE_ROAD
-        color[off] = 8  # black ink, the road is the shared greys
-    for col in range(34, 38):
-        off = art * 40 + col
-        screen[off] = glyphs.TILE_GND
-        color[off] = c["COL_MIDDLE"] | 8
     for row in range(c["TEXT_H"]):
         for col in range(c["TEXT_W"]):
             off = (c["TEXT_ROW"] + row) * 40 + c["TEXT_COL"] + col
@@ -300,7 +281,9 @@ def matrix_tables(keys, c):
     act = {
         "del": c["ACT_DEL"],
         "ret": c["ACT_RET"],
-        "f1": c["ACT_F1"],
+        "back": c["ACT_STOP"],
+        "cud": c["ACT_CUD"],
+        "clr": c["ACT_CLR"],
         0: 0,
     }
     plain_pc = [0] * 64

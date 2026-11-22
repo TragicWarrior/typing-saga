@@ -315,6 +315,27 @@ def text_at(c, row, col):
     return c["SCREEN"] + (c["TEXT_ROW"] + row) * 40 + c["TEXT_COL"] + col
 
 
+def cell_addr(c, row, col):
+    return c["SCREEN"] + row * 40 + col
+
+
+def peek_chars(mon, addr, n):
+    """Screen codes with the reverse bit cleared."""
+    return bytes(b & 0x7F for b in mon.peek(addr, n))
+
+
+def poke_mouse(mon, lab, x, y, btn):
+    """Absolute pointer poke. The CPU stays frozen until the pokes land."""
+    mon.poke_many([
+        (lab["dbg_mx"], x & 255),
+        (lab["dbg_mx"] + 1, (x >> 8) & 255),
+        (lab["dbg_my"], y & 255),
+        (lab["dbg_mbtn"], btn & 255),
+        (lab["dbg_mouse"], 1),
+    ])
+    wait_frames(mon, lab, 4)
+
+
 def screen_text(data):
     chars = []
     for byte in data:
@@ -330,7 +351,9 @@ def screen_text(data):
 def main():
     disk, lbl_path = sys.argv[1], sys.argv[2]
     lab = labels(lbl_path)
-    for name in ("ready", "layout_mode", "frames", "dbg_row", "dbg_col", "dbg_shift"):
+    for name in ("ready", "layout_mode", "frames", "dbg_row", "dbg_col",
+                 "dbg_shift", "screen_id", "menu_sel", "dbg_mouse",
+                 "mouse_x", "mouse_y"):
         if name not in lab:
             raise SystemExit("label file has no %s" % name)
     c = consts.load()
@@ -377,6 +400,86 @@ def main():
               (d016 & 0x18) == 0x18 and (d011 & 0x20) == 0 and (d011 & 0x10) != 0,
               "d016=%02x d011=%02x" % (d016, d011))
 
+        play = open(os.path.join(ROOT, "play.sh")).read()
+        check("play_mouse", "-controlport1device 3" in play)
+
+        title = peek_chars(mon, cell_addr(
+            c, c["TITLE_NAME_ROW"], c["TITLE_NAME_COL"]), c["TITLE_NAME_LEN"])
+        hint = peek_chars(mon, cell_addr(
+            c, c["TITLE_HINT_ROW"], c["TITLE_HINT_COL"]), c["TITLE_HINT_LEN"])
+        check("title",
+              title == b"TYPING SAGA" and hint == b"PRESS RETURN OR CLICK"
+              and mon.peek(lab["screen_id"])[0] == c["SCR_TITLE"],
+              "got %r %r id=%d" % (title, hint, mon.peek(lab["screen_id"])[0]))
+        check("shot_title", shot(mon, os.path.join(shots, "01_title.png")))
+        check("sprite_on", (mon.peek(0xD015)[0] & 1) == 1,
+              "d015=%02x" % mon.peek(0xD015)[0])
+
+        # Raw pot 8 -> count 4. From a synced 0 that is +4 pixels.
+        # Raw 124 -> count 62. (62 - 4) & 63 = 58, which is -6.
+        mon.poke_many([
+            (lab["dbg_potx"], 0),
+            (lab["dbg_poty"], 0),
+            (lab["dbg_psync"], 1),
+            (lab["dbg_mouse"], 2),
+        ])
+        wait_frames(mon, lab, 4)
+        x0 = u16(mon.peek(lab["mouse_x"], 2))
+        mon.poke_many([(lab["dbg_potx"], 8)])
+        wait_frames(mon, lab, 4)
+        x1 = u16(mon.peek(lab["mouse_x"], 2))
+        check("mouse_dx", x1 == x0 + 4, "x %d -> %d" % (x0, x1))
+        mon.poke_many([(lab["dbg_potx"], 124)])
+        wait_frames(mon, lab, 4)
+        x2 = u16(mon.peek(lab["mouse_x"], 2))
+        check("mouse_wrap", x2 == x1 - 6, "x %d -> %d" % (x1, x2))
+
+        poke_mouse(mon, lab, 100, 80, 0)
+        sx = mon.peek(0xD000)[0]
+        sy = mon.peek(0xD001)[0]
+        sh = mon.peek(0xD010)[0]
+        check("mouse_sprite", sx == 124 and sy == 130 and (sh & 1) == 0,
+              "sprite %d,%d hi=%02x" % (sx, sy, sh))
+
+        tap(mon, lab, by_name["return"])
+        start = peek_chars(mon, cell_addr(
+            c, c["MENU_ITEM0_ROW"], c["MENU_ITEM_COL"]), c["MENU_START_LEN"])
+        check("menu",
+              mon.peek(lab["screen_id"])[0] == c["SCR_MENU"]
+              and start == b"Start" and mon.peek(lab["menu_sel"])[0] == 0,
+              "id=%d sel=%d %r" % (mon.peek(lab["screen_id"])[0],
+                                   mon.peek(lab["menu_sel"])[0], start))
+        check("shot_menu", shot(mon, os.path.join(shots, "02_menu.png")))
+
+        hx = c["MENU_ITEM_COL"] * 8 + 4
+        hy = c["MENU_ITEM1_ROW"] * 8 + 4
+        poke_mouse(mon, lab, hx, hy, 0)
+        check("menu_hover", mon.peek(lab["menu_sel"])[0] == 1,
+              "sel=%d" % mon.peek(lab["menu_sel"])[0])
+        poke_mouse(mon, lab, hx, hy, 1)
+        poke_mouse(mon, lab, hx, hy, 0)
+        pc_item = peek_chars(mon, cell_addr(
+            c, c["MENU_ITEM0_ROW"], c["MENU_ITEM_COL"]), c["SET_PC_LEN"])
+        c64_item = peek_chars(mon, cell_addr(
+            c, c["MENU_ITEM1_ROW"], c["MENU_ITEM_COL"]), c["SET_C64_LEN"])
+        check("settings_click",
+              mon.peek(lab["screen_id"])[0] == c["SCR_SETTINGS"]
+              and pc_item == b"Mimic PC layout (default)"
+              and c64_item == b"Use C64 layout",
+              "id=%d %r %r" % (mon.peek(lab["screen_id"])[0], pc_item, c64_item))
+        check("shot_settings", shot(mon, os.path.join(shots, "03_settings.png")))
+
+        tap(mon, lab, by_name["stop"])
+        check("menu_back", mon.peek(lab["screen_id"])[0] == c["SCR_MENU"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+        tap(mon, lab, by_name["cud"])
+        check("menu_down", mon.peek(lab["menu_sel"])[0] == 1,
+              "sel=%d" % mon.peek(lab["menu_sel"])[0])
+        tap(mon, lab, by_name["cud"], shift=1)
+        check("menu_up", mon.peek(lab["menu_sel"])[0] == 0,
+              "sel=%d" % mon.peek(lab["menu_sel"])[0])
+        tap(mon, lab, by_name["return"])
+
         kb_off = c["KB_ROW"] * 40
         kb = mon.peek(c["COLORRAM"] + kb_off, 400)
         want = list(color_bin[kb_off:kb_off + 400])
@@ -390,7 +493,8 @@ def main():
         space_ink = next(col for _off, col in space["cells"] if col & 8) & 7
         check("finger_colors",
               bad == 0 and inks and letter["cells"][0][1] == c["COL_PINKY"]
-              and space_ink == c["COL_THUMB"],
+              and space_ink == c["COL_THUMB"]
+              and mon.peek(lab["screen_id"])[0] == c["SCR_TYPE"],
               "%d colour bytes differ" % bad)
 
         status_addr = c["SCREEN"] + c["STATUS_ROW"] * 40 + c["STATUS_COL"]
@@ -401,9 +505,6 @@ def main():
         check("layout_pc", layout == 0, "mode=%d" % layout)
         check("status_pc", bytes(status) == pc_text.encode(),
               "got %r" % bytes(status))
-
-        boot_png = os.path.join(shots, "01_boot.png")
-        check("shot_boot", shot(mon, boot_png), boot_png)
 
         tap(mon, lab, letter)
         cell = mon.peek(text_at(c, 0, 0))[0]
@@ -465,10 +566,21 @@ def main():
         semi = mon.peek(text_at(c, 1, 0))[0]
         check("echo_colon_pc", semi == ord(";"), "cell=%d" % semi)
 
-        typed_png = os.path.join(shots, "02_typed.png")
+        typed_png = os.path.join(shots, "04_typed.png")
         check("shot_typed", shot(mon, typed_png), typed_png)
 
         tap(mon, lab, by_name["f1"])
+        check("f1_ignored", mon.peek(lab["layout_mode"])[0] == 0,
+              "mode=%d" % mon.peek(lab["layout_mode"])[0])
+
+        # Settings, then back through the menu onto a fresh typing screen.
+        tap(mon, lab, by_name["stop"])
+        tap(mon, lab, by_name["cud"])
+        tap(mon, lab, by_name["return"])
+        tap(mon, lab, by_name["cud"])
+        tap(mon, lab, by_name["return"])
+        tap(mon, lab, by_name["stop"])
+        tap(mon, lab, by_name["return"])
         layout = mon.peek(lab["layout_mode"])[0]
         status = bytes(mon.peek(status_addr, c["STATUS_LEN"]))
         legend = mon.peek(colon_addr)[0]
@@ -477,17 +589,23 @@ def main():
         check("legend_c64", legend == (ord(":") | 128), "glyph=%d" % legend)
 
         tap(mon, lab, colon)
-        colon_c64 = mon.peek(text_at(c, 1, 1))[0]
+        colon_c64 = mon.peek(text_at(c, 0, 0))[0]
         check("echo_colon_c64", colon_c64 == ord(":"), "cell=%d" % colon_c64)
 
         tap(mon, lab, by_name["2"], shift=1)
-        quote = mon.peek(text_at(c, 1, 2))[0]
+        quote = mon.peek(text_at(c, 0, 1))[0]
         check("echo_shift2_c64", quote == ord('"'), "cell=%d" % quote)
 
-        c64_png = os.path.join(shots, "03_c64layout.png")
+        c64_png = os.path.join(shots, "05_c64.png")
         check("shot_c64", shot(mon, c64_png), c64_png)
 
-        tap(mon, lab, by_name["f1"])
+        tap(mon, lab, by_name["stop"])
+        tap(mon, lab, by_name["cud"])
+        tap(mon, lab, by_name["return"])
+        tap(mon, lab, by_name["cud"], shift=1)
+        tap(mon, lab, by_name["return"])
+        tap(mon, lab, by_name["stop"])
+        tap(mon, lab, by_name["return"])
         layout = mon.peek(lab["layout_mode"])[0]
         status = bytes(mon.peek(status_addr, c["STATUS_LEN"]))
         legend = mon.peek(colon_addr)[0]

@@ -38,25 +38,16 @@ irq:
         inc frames+1
 @done:  jmp $ea81
 
-; keyboard_irq: scan, then the mouse slot, then debounce and echo.
-; The mouse slot is not inside the scan. $DC00 is $FF before it runs,
-; so a port-1 button cannot look like a matrix key.
+; keyboard_irq: pots first (the mux is still the previous frame's
+; port-1 select), then the idle port-1 read, then the scan, then the
+; mouse slot. The slot leaves $DC00 on the pot mux again.
 keyboard_irq:
+        jsr read_pots
+        jsr read_buttons
         jsr matrix_scan
-        lda #$ff
-        sta $dc00
         jsr mouse_slot
         jsr debounce
         jsr edges_and_paint
-        rts
-
-; STAGE 2 MOUSE SLOT.
-; The 1351 sits in control port 1. Its left button is wired to a
-; keyboard column, so this read must not happen while a row is
-; selected. Stage 2 reads SID POTX/POTY ($D419 / $D41A) here. It may
-; change $DC02 for that read; the next frame's scan sets $DC02 back
-; to $FF before it touches the matrix.
-mouse_slot:
         rts
 
 ; matrix_scan: eight rows into matrix_now. A second read settles the
@@ -74,7 +65,8 @@ matrix_scan:
         cmp $dc01
         beq @got
         lda $dc01
-@got:   eor #$ff                ; 1 means pressed
+@got:   ora mouse_hold          ; columns the mouse is holding
+        eor #$ff                ; 1 means pressed
         sta matrix_now,x
         inx
         cpx #8
@@ -147,6 +139,9 @@ edges_and_paint:
         bne @set
 @up:    lda #0
 @set:   sta idown
+        lda screen_id
+        cmp #SCR_TYPE
+        bne @skip               ; the keyboard picture is not on this screen
         jsr paint_one
 @skip:  ldx index
         inx
@@ -157,20 +152,10 @@ edges_and_paint:
 irow:   .byte 0
 icol:   .byte 0
 
-; on_press: index selects the key. F1 flips the layout here so the
-; next key in this same frame already uses it. The main loop only
-; redraws.
+; on_press: index selects the key. Navigation keys become events.
+; Other keys queue a glyph. Layout is chosen on the settings screen.
 on_press:
         ldx index
-        lda key_act,x
-        and #ACT_F1
-        beq @not_f1
-        lda layout_mode
-        eor #1
-        sta layout_mode
-        lda #EV_LAY
-        jmp queue_ev
-@not_f1:
         lda key_act,x
         and #ACT_DEL
         beq @not_del
@@ -179,9 +164,36 @@ on_press:
 @not_del:
         lda key_act,x
         and #ACT_RET
-        beq @char
-        lda #EV_RET
+        beq @not_ret
+        lda #EV_OK
         jmp queue_ev
+@not_ret:
+        lda key_act,x
+        and #ACT_STOP
+        beq @not_stop
+        lda #EV_BACK
+        jmp queue_ev
+@not_stop:
+        lda key_act,x
+        and #ACT_CUD
+        beq @not_cud
+        jsr shifted
+        beq @down
+        lda #EV_UP
+        jmp queue_ev
+@down:  lda #EV_DOWN
+        jmp queue_ev
+@not_cud:
+        lda key_act,x
+        and #ACT_CLR
+        beq @not_clr
+        jsr shifted
+        beq @right
+        lda #EV_LEFT
+        jmp queue_ev
+@right: lda #EV_RIGHT
+        jmp queue_ev
+@not_clr:
 @char:  lda matrix_held + 1
         and #(1 << 7)           ; 128, left shift
         bne @shifted
@@ -203,6 +215,15 @@ on_press:
 @have:  beq @out
         jmp queue_ev
 @out:   rts
+
+; shifted: Z is clear when either shift key is held.
+shifted:
+        lda matrix_held + 1
+        and #(1 << 7)           ; 128, left shift
+        bne @yes
+        lda matrix_held + 6
+        and #(1 << 4)           ; 16, right shift
+@yes:   rts
 
 ; queue_ev: A is the event. Drop it if the ring is full.
 queue_ev:
@@ -280,3 +301,5 @@ row_mask:
         .byte $fe, $fd, $fb, $f7, $ef, $df, $bf, $7f
 bit_tab:
         .byte $01, $02, $04, $08, $10, $20, $40, $80
+
+.include "mouse.s"

@@ -43,6 +43,7 @@ if [ "$positional" = 1 ]; then
     args+=(-keymap 1)
 fi
 if [ "$mouse" = 1 ]; then
+    # VICE 3.x device 3 on a control port is "Mouse (1351)".
     args+=(-controlport1device 3)
 fi
 if [ "$printer" = 1 ]; then

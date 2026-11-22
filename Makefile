@@ -28,13 +28,16 @@ $(GEN):
 $(GEN)/font.bin: tools/gen_font.py tools/glyphs.py | $(GEN)
 	$(PYTHON) tools/gen_font.py
 
+$(GEN)/sprite.bin: tools/gen_sprite.py | $(GEN)
+	$(PYTHON) tools/gen_sprite.py
+
 $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc &: tools/gen_screen.py tools/keys.py tools/glyphs.py tools/consts.py $(SRC)/constants.inc | $(GEN)
 	$(PYTHON) tools/gen_screen.py
 
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc | $(BUILD)
+$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/sprite.bin $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc | $(BUILD)
 	$(CA65) --cpu 6502 -g -I $(SRC) -o $@ $(SRC)/main.s
 
 $(BUILD)/main.prg: $(BUILD)/main.o main.cfg

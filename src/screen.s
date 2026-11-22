@@ -224,12 +224,6 @@ scroll_text:
         bne @c
         rts
 
-; do_toggle: the IRQ already flipped layout_mode. Redraw the words
-; and the key legends to match.
-do_toggle:
-        jsr draw_status
-        jmp draw_legends
-
 draw_status:
         ldx #0
 @s:     lda layout_mode

@@ -1,0 +1,408 @@
+; Title, main menu, settings, and the move to the typing screen.
+; Included from main.s. Menus speak only the navigation events.
+
+.segment "RODATA"
+
+ui_title:       .byte "TYPING SAGA"
+ui_press:       .byte "PRESS RETURN OR CLICK"
+ui_start:       .byte "Start"
+ui_settings:    .byte "Settings"
+ui_set_name:    .byte "SETTINGS"
+ui_pc:          .byte "Mimic PC layout (default)"
+ui_c64:         .byte "Use C64 layout"
+
+.segment "CODE"
+
+; clear_display: 1000 screen and colour bytes to blank. Stops before
+; the sprite pointers at SCREEN+$03F8.
+clear_display:
+        lda #0
+        sta ptr
+        sta cptr
+        lda #>SCREEN
+        sta ptr + 1
+        lda #>COLORRAM
+        sta cptr + 1
+        ldx #3
+@pg:    ldy #0
+        lda #0
+@b:     sta (ptr),y
+        sta (cptr),y
+        iny
+        bne @b
+        inc ptr + 1
+        inc cptr + 1
+        dex
+        bne @pg
+        ldy #0
+        lda #0
+@t:     sta (ptr),y
+        sta (cptr),y
+        iny
+        cpy #232                ; 1000 - 768
+        bne @t
+        rts
+
+; row_addr: A is a row. cptr points at the first cell of that row.
+row_addr:
+        sta tmp
+        lda #0
+        sta cptr
+        lda #>SCREEN
+        sta cptr + 1
+        ldx tmp
+        beq @done
+@add:   lda cptr
+        clc
+        adc #40
+        sta cptr
+        bcc @nc
+        inc cptr + 1
+@nc:    dex
+        bne @add
+@done:  rts
+
+; draw_text: ptr is the string. draw_row, draw_col, draw_len, draw_ink
+; and draw_rev (1 = reverse the glyphs) describe the cell.
+draw_text:
+        lda draw_row
+        jsr row_addr
+        lda cptr
+        clc
+        adc draw_col
+        sta cptr
+        bcc @nc
+        inc cptr + 1
+@nc:    ldy #0
+@c:     lda (ptr),y
+        ldx draw_rev
+        beq @put
+        ora #(1 << 7)           ; 128, highlight bar
+@put:   sta (cptr),y
+        lda cptr + 1
+        pha
+        clc
+        adc #>(COLORRAM - SCREEN)
+        sta cptr + 1
+        lda draw_ink
+        sta (cptr),y
+        pla
+        sta cptr + 1
+        iny
+        cpy draw_len
+        bne @c
+        rts
+
+; draw_items: each menu row, reverse when it is menu_sel.
+draw_items:
+        lda #0
+        sta draw_i
+@next:  lda draw_i
+        cmp menu_count
+        beq @done
+        tay
+        lda menu_lo,y
+        sta ptr
+        lda menu_hi,y
+        sta ptr + 1
+        lda menu_len,y
+        sta draw_len
+        lda menu_row,y
+        sta draw_row
+        lda menu_col,y
+        sta draw_col
+        lda #0
+        sta draw_rev
+        lda #COL_MENU
+        sta draw_ink
+        cpy menu_sel
+        bne @draw
+        lda #1
+        sta draw_rev
+        lda #COL_MENU_HI
+        sta draw_ink
+@draw:  jsr draw_text
+        inc draw_i
+        jmp @next
+@done:  rts
+
+; flush_queue: drop events that belonged to the screen we just left.
+flush_queue:
+        sei
+        lda q_w
+        sta q_r
+        cli
+        rts
+
+show_title:
+        jsr clear_display
+        lda #<ui_title
+        sta ptr
+        lda #>ui_title
+        sta ptr + 1
+        lda #TITLE_NAME_ROW
+        sta draw_row
+        lda #TITLE_NAME_COL
+        sta draw_col
+        lda #TITLE_NAME_LEN
+        sta draw_len
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda #<ui_press
+        sta ptr
+        lda #>ui_press
+        sta ptr + 1
+        lda #TITLE_HINT_ROW
+        sta draw_row
+        lda #TITLE_HINT_COL
+        sta draw_col
+        lda #TITLE_HINT_LEN
+        sta draw_len
+        lda #COL_HINT
+        sta draw_ink
+        jsr draw_text
+        lda #0
+        sta menu_count
+        lda #SCR_TITLE
+        sta screen_id
+        jmp flush_queue
+
+show_menu:
+        jsr clear_display
+        lda #<ui_title
+        sta ptr
+        lda #>ui_title
+        sta ptr + 1
+        lda #MENU_TITLE_ROW
+        sta draw_row
+        lda #MENU_TITLE_COL
+        sta draw_col
+        lda #TITLE_NAME_LEN
+        sta draw_len
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda #2
+        sta menu_count
+        lda #0
+        sta menu_sel
+        lda #<ui_start
+        sta menu_lo
+        lda #>ui_start
+        sta menu_hi
+        lda #MENU_START_LEN
+        sta menu_len
+        lda #MENU_ITEM0_ROW
+        sta menu_row
+        lda #MENU_ITEM_COL
+        sta menu_col
+        lda #<ui_settings
+        sta menu_lo + 1
+        lda #>ui_settings
+        sta menu_hi + 1
+        lda #MENU_SET_LEN
+        sta menu_len + 1
+        lda #MENU_ITEM1_ROW
+        sta menu_row + 1
+        lda #MENU_ITEM_COL
+        sta menu_col + 1
+        lda #SCR_MENU
+        sta screen_id
+        jsr draw_items
+        jmp flush_queue
+
+show_settings:
+        jsr clear_display
+        lda #<ui_set_name
+        sta ptr
+        lda #>ui_set_name
+        sta ptr + 1
+        lda #MENU_TITLE_ROW
+        sta draw_row
+        lda #16                 ; (40 - 8) / 2
+        sta draw_col
+        lda #8
+        sta draw_len
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda #2
+        sta menu_count
+        lda layout_mode
+        sta menu_sel
+        lda #<ui_pc
+        sta menu_lo
+        lda #>ui_pc
+        sta menu_hi
+        lda #SET_PC_LEN
+        sta menu_len
+        lda #MENU_ITEM0_ROW
+        sta menu_row
+        lda #MENU_ITEM_COL
+        sta menu_col
+        lda #<ui_c64
+        sta menu_lo + 1
+        lda #>ui_c64
+        sta menu_hi + 1
+        lda #SET_C64_LEN
+        sta menu_len + 1
+        lda #MENU_ITEM1_ROW
+        sta menu_row + 1
+        lda #MENU_ITEM_COL
+        sta menu_col + 1
+        lda #SCR_SETTINGS
+        sta screen_id
+        jsr draw_items
+        jmp flush_queue
+
+; show_type: the stage-1 lesson picture. BACK returns to the menu.
+; Entering again copies the blank picture, so a previous attempt is gone.
+show_type:
+        jsr copy_screen
+        jsr copy_color
+        lda #0
+        sta cur_r
+        sta cur_c
+        jsr draw_status
+        jsr draw_legends
+        jsr draw_cursor
+        lda #SCR_TYPE
+        sta screen_id
+        jmp flush_queue
+
+; nav_event: A is an event and the current screen is not the typer.
+nav_event:
+        cmp #EV_UP
+        bne @nd
+        jmp nav_up
+@nd:    cmp #EV_DOWN
+        bne @nok
+        jmp nav_down
+@nok:   cmp #EV_OK
+        bne @nclick
+        jmp nav_ok
+@nclick:
+        cmp #EV_CLICK
+        bne @npoint
+        jmp nav_click
+@npoint:
+        cmp #EV_POINT
+        bne @nback
+        jmp nav_point
+@nback: cmp #EV_BACK
+        bne @ignore
+        jmp nav_back
+@ignore:
+        rts
+
+nav_up:
+        lda menu_count
+        beq @out
+        lda menu_sel
+        beq @out
+        dec menu_sel
+        jmp draw_items
+@out:   rts
+
+nav_down:
+        lda menu_count
+        beq @out
+        lda menu_sel
+        clc
+        adc #1
+        cmp menu_count
+        bcs @out
+        sta menu_sel
+        jmp draw_items
+@out:   rts
+
+nav_ok:
+        lda screen_id
+        cmp #SCR_TITLE
+        bne activate
+        jmp show_menu
+
+nav_click:
+        lda screen_id
+        cmp #SCR_TITLE
+        bne @item
+        jmp show_menu
+@item:  jsr pointer_on_sel
+        bcc @out
+        jmp activate
+@out:   rts
+
+; pointer_on_sel: carry set when the pointer cell sits on menu_sel.
+pointer_on_sel:
+        ldx menu_sel
+        lda mouse_row
+        cmp menu_row,x
+        bne @no
+        lda mouse_col
+        cmp menu_col,x
+        bcc @no
+        sec
+        sbc menu_col,x
+        cmp #MENU_HIT_W
+        bcs @no
+        sec
+        rts
+@no:    clc
+        rts
+
+nav_point:
+        lda menu_count
+        beq @out
+        ldx #0
+@l:     lda mouse_row
+        cmp menu_row,x
+        bne @next
+        lda mouse_col
+        cmp menu_col,x
+        bcc @next
+        sec
+        sbc menu_col,x
+        cmp #MENU_HIT_W
+        bcs @next
+        cpx menu_sel
+        beq @out
+        stx menu_sel
+        jmp draw_items
+@next:  inx
+        cpx menu_count
+        bne @l
+@out:   rts
+
+nav_back:
+        lda screen_id
+        cmp #SCR_MENU
+        bne @set
+        jmp show_title
+@set:   cmp #SCR_SETTINGS
+        bne @out
+        jmp show_menu
+@out:   rts
+
+; activate: Return, or a click that landed on the highlight.
+activate:
+        lda screen_id
+        cmp #SCR_MENU
+        bne @set
+        lda menu_sel
+        bne @settings
+        jmp show_type
+@settings:
+        jmp show_settings
+@set:   cmp #SCR_SETTINGS
+        bne @out
+        lda menu_sel
+        sta layout_mode
+        jmp draw_items
+@out:   rts

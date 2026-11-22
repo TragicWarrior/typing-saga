@@ -37,6 +37,37 @@ frames:         .res 2
 dbg_row:        .res 1          ; $FF, or a matrix row to force down
 dbg_col:        .res 1
 dbg_shift:      .res 1
+mouse_x:        .res 2          ; text-screen pixels, 0..319
+mouse_y:        .res 1          ; 0..199
+mouse_col:      .res 1
+mouse_row:      .res 1
+pot_x:          .res 1          ; last 6-bit X count
+pot_y:          .res 1
+pot_old:        .res 1
+mbtn:           .res 1          ; bit 0 left, bit 1 right, 1 = down
+mouse_hold:     .res 1          ; columns to ignore this frame
+mouse_skip:     .res 1          ; first pot sample is a baseline
+dbg_mouse:      .res 1          ; DBG_MOUSE_*
+dbg_mx:         .res 2
+dbg_my:         .res 1
+dbg_mbtn:       .res 1
+dbg_potx:       .res 1          ; raw pot byte, noise bit included
+dbg_poty:       .res 1
+dbg_psync:      .res 1          ; non-zero: capture pots, do not move
+screen_id:      .res 1
+menu_sel:       .res 1
+menu_count:     .res 1
+menu_lo:        .res 4
+menu_hi:        .res 4
+menu_len:       .res 4
+menu_row:       .res 4
+menu_col:       .res 4
+draw_row:       .res 1
+draw_col:       .res 1
+draw_len:       .res 1
+draw_ink:       .res 1
+draw_rev:       .res 1
+draw_i:         .res 1
 
 .segment "CODE"
 
@@ -53,9 +84,9 @@ main:
         sta dbg_row
         jsr setup_vic
         jsr copy_font
-        jsr copy_screen
-        jsr copy_color
-        jsr draw_cursor
+        jsr copy_sprite
+        jsr init_pointer
+        jsr show_title
         jsr screen_on
         jsr install_irq
         cli
@@ -80,19 +111,29 @@ main_loop:
         jmp main_loop
 
 ; handle_event: A is a screen code, or one of the EV_* actions.
+; Menus consume navigation events. The typing screen also takes glyphs.
 handle_event:
-        cmp #EV_DEL
+        ldx screen_id
+        cpx #SCR_TYPE
+        beq @type
+        jmp nav_event
+@type:  cmp #EV_DEL
         bne @not_del
         jmp do_del
 @not_del:
-        cmp #EV_RET
-        bne @not_ret
+        cmp #EV_OK
+        bne @not_ok
         jmp do_return
-@not_ret:
-        cmp #EV_LAY
-        bne @char
-        jmp do_toggle
-@char:  jmp put_char
+@not_ok:
+        cmp #EV_BACK
+        bne @not_back
+        jmp show_menu
+@not_back:
+        cmp #$80
+        bcs @ignore
+        jmp put_char
+@ignore:
+        rts
 
 clear_bss:
         ldx #0
@@ -104,6 +145,7 @@ clear_bss:
 
 .include "screen.s"
 .include "keyboard.s"
+.include "ui.s"
 
 .segment "RODATA"
 
@@ -113,5 +155,7 @@ screen_bin:
         .incbin "src/gen/screen.bin"
 color_bin:
         .incbin "src/gen/color.bin"
+sprite_bin:
+        .incbin "src/gen/sprite.bin"
 
 .include "gen/keys.inc"

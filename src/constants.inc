@@ -16,7 +16,8 @@
 ;   $0801-       MAIN, unpacked in place. Code, font image, screen image.
 ;   $8000-$83FF  free RAM in the VIC bank
 ;   $8400-$87E7  screen (1000 bytes)
-;   $87F8-$87FF  sprite pointers, unused in stage 1
+;   $8000-$803F  sprite 0, the mouse pointer (64-byte slot)
+;   $87F8-$87FF  sprite pointers. Sprite 0's pointer is $87F8.
 ;   $8800-$8FFF  our 256-glyph font (2 KB)
 ;   $9000-$9FFF  VIC character ROM (CPU RAM if BASIC is out; not for the VIC)
 ;   $C000-       resident loader. Later modules call load_module here.
@@ -108,14 +109,73 @@ MSG_ROW         = 8
 MSG_COL         = 10
 
 ; Key actions and queued events. Events sit at $80 so a glyph cannot
-; look like one: hires glyphs are 0-127.
+; look like one: hires glyphs are 0-127. Menus consume the navigation
+; events only. The typing screen also consumes glyphs, delete, and OK.
 ACT_DEL         = 1
 ACT_RET         = 2
-ACT_F1          = 4
+ACT_STOP        = 4
+ACT_CUD         = 8
+ACT_CLR         = 16
 EV_DEL          = $81
-EV_RET          = $82
-EV_LAY          = $83
+EV_OK           = $82
+EV_UP           = $83
+EV_DOWN         = $84
+EV_LEFT         = $85
+EV_RIGHT        = $86
+EV_BACK         = $87
+EV_CLICK        = $88
+EV_POINT        = $89
 Q_MASK          = 15
+
+; Screens. The main loop dispatches on this.
+SCR_TITLE       = 0
+SCR_MENU        = 1
+SCR_SETTINGS    = 2
+SCR_TYPE        = 3
+
+; 1351 in control port 1. Bits 7-6 of $DC00 select the SID pot mux:
+; 01 is port 1, 10 is port 2. $7F keeps bits 5-0 high (no extra row)
+; and bits 7-6 = 01. Bit 7 low also selects keyboard row 7, so the
+; mux is applied only after the matrix scan.
+POT_PORT1       = $7F
+; Debug mouse. 0 = hardware pots. 1 = absolute pixel poke.
+; 2 = raw pot-byte poke through the same 6-bit wrap math.
+DBG_MOUSE_HW    = 0
+DBG_MOUSE_ABS   = 1
+DBG_MOUSE_POT   = 2
+
+; Pointer. Sprite slot 0 is the first 64 bytes of the VIC bank.
+; A pixel of (0, 0) is the top-left text cell, which is sprite
+; coordinate (24, 50) on NTSC.
+SPRITE_DATA     = $8000
+SPRITE_SLOT     = 0
+SPRITE_X0       = 24
+SPRITE_Y0       = 50
+MOUSE_X0        = 160
+MOUSE_Y0        = 100
+MOUSE_XMAX      = 319
+MOUSE_YMAX      = 199
+COL_POINTER     = 1
+COL_MENU        = 1
+COL_MENU_HI     = 7
+
+; Title and menu geometry. Item hit boxes share one column and width.
+TITLE_NAME_ROW  = 8
+TITLE_NAME_COL  = 14
+TITLE_NAME_LEN  = 11
+TITLE_HINT_ROW  = 12
+TITLE_HINT_COL  = 9
+TITLE_HINT_LEN  = 21
+MENU_TITLE_ROW  = 2
+MENU_TITLE_COL  = 14
+MENU_ITEM_COL   = 4
+MENU_HIT_W      = 28
+MENU_ITEM0_ROW  = 8
+MENU_ITEM1_ROW  = 10
+MENU_START_LEN  = 5
+MENU_SET_LEN    = 8
+SET_PC_LEN      = 25
+SET_C64_LEN     = 14
 
 ; Module ids for load_module. Stage 1 ships main only.
 MOD_MAIN        = 0
