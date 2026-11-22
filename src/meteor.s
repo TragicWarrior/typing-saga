@@ -200,7 +200,9 @@ met_screen:
         sta draw_len
         lda #COL_TEXT
         sta draw_ink
-        jmp draw_text
+        jsr draw_text
+        lda #MET_BACK_ROW
+        jmp draw_back_row
 
 ; met_city: row 21 is rock and trees on grass. Row 22 is grass.
 met_city:

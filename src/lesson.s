@@ -1313,6 +1313,7 @@ show_result:
         jsr label_at
         lda #SCR_RESULT
         sta screen_id
+        jsr draw_back_hint
         jmp flush_queue
 
 ; label_at: clock_dig is the low pointer. X is the high byte.

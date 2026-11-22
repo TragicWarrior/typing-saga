@@ -194,6 +194,11 @@ MENU_SET_LEN    = 8
 MENU_PRINT_LEN  = 17
 SET_PC_LEN      = 25
 SET_C64_LEN     = 14
+SET_BACK_LEN    = 4
+BACK_HINT_ROW   = 24
+BACK_HINT_COL   = 12
+BACK_HINT_LEN   = 15
+MET_BACK_ROW    = 23
 
 ; Module ids for load_module. X = prog_zone selects a zone file,
 ; so zone 1 is module 1.

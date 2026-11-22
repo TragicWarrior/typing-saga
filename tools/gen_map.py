@@ -187,10 +187,10 @@ def build(path):
     for i, ch in enumerate(title):
         screen[col0 + i] = ord(ch)
         color[col0 + i] = 1
-    hint = "CRSR MOVES   RETURN ENTERS"
+    hint = "CRSR MOVES  RETURN  RUN/STOP = BACK"
     for i, ch in enumerate(hint):
         screen[24 * 40 + 1 + i] = ord(ch)
-        color[24 * 40 + 1 + i] = 1
+        color[24 * 40 + 1 + i] = 3
     for r, row in enumerate(rows):
         for c, ch in enumerate(row):
             off = (r + 1) * 40 + c

@@ -774,6 +774,9 @@ def check_meteor(disk, lab, c, by_name, check):
                   vic_color(mon, 0xD023), grass, tree, rock, rock_ink))
         if slot is None:
             return
+        back = peek_chars(mon, cell_addr(
+            c, c["MET_BACK_ROW"], c["BACK_HINT_COL"]), c["BACK_HINT_LEN"])
+        check("meteor_back_hint", back == b"RUN/STOP = BACK", repr(back))
         cannon_x = slot["col"] * 8 + c["SPRITE_X0"]
         cannon_y = c["MET_CANNON"] * 8 + c["SPRITE_Y0"]
         check("meteor_cannon",
@@ -1246,11 +1249,15 @@ def main():
             c, c["MENU_ITEM0_ROW"], c["MENU_ITEM_COL"]), c["SET_PC_LEN"])
         c64_item = peek_chars(mon, cell_addr(
             c, c["MENU_ITEM1_ROW"], c["MENU_ITEM_COL"]), c["SET_C64_LEN"])
+        back_item = peek_chars(mon, cell_addr(
+            c, c["MENU_ITEM2_ROW"], c["MENU_ITEM_COL"]), c["SET_BACK_LEN"])
         check("settings_click",
               mon.peek(lab["screen_id"])[0] == c["SCR_SETTINGS"]
               and pc_item == b"Mimic PC layout (default)"
-              and c64_item == b"Use C64 layout",
-              "id=%d %r %r" % (mon.peek(lab["screen_id"])[0], pc_item, c64_item))
+              and c64_item == b"Use C64 layout"
+              and back_item == b"Back",
+              "id=%d %r %r %r" % (
+                  mon.peek(lab["screen_id"])[0], pc_item, c64_item, back_item))
         check("shot_settings", shot(mon, os.path.join(shots, "03_settings.png")))
         mark0 = mon.peek(cell_addr(c, c["MENU_ITEM0_ROW"], c["MARK_COL"]))[0]
         mark1 = mon.peek(cell_addr(c, c["MENU_ITEM1_ROW"], c["MARK_COL"]))[0]
@@ -1271,6 +1278,65 @@ def main():
                   mark0, mark1, mon.peek(lab["menu_sel"])[0],
                   mon.peek(lab["layout_mode"])[0]))
 
+        # Return applies the highlighted layout, parks on Back, and
+        # a second Return leaves. Click does the same for the other row.
+        tap(mon, lab, by_name["return"])
+        mark0 = mon.peek(cell_addr(c, c["MENU_ITEM0_ROW"], c["MARK_COL"]))[0]
+        mark1 = mon.peek(cell_addr(c, c["MENU_ITEM1_ROW"], c["MARK_COL"]))[0]
+        back_hi = mon.peek(cell_addr(
+            c, c["MENU_ITEM2_ROW"], c["MENU_ITEM_COL"]))[0]
+        hint = peek_chars(mon, cell_addr(
+            c, c["BACK_HINT_ROW"], c["BACK_HINT_COL"]), c["BACK_HINT_LEN"])
+        check("layout_apply",
+              mark0 == 32 and mark1 == c["CHECK_CH"]
+              and mon.peek(lab["menu_sel"])[0] == 2
+              and mon.peek(lab["layout_mode"])[0] == 1
+              and mon.peek(lab["screen_id"])[0] == c["SCR_SETTINGS"]
+              and (back_hi & 128) != 0
+              and hint == b"RUN/STOP = BACK",
+              "mark %d %d sel=%d mode=%d hi=%d hint=%r" % (
+                  mark0, mark1, mon.peek(lab["menu_sel"])[0],
+                  mon.peek(lab["layout_mode"])[0], back_hi, hint))
+        tap(mon, lab, by_name["return"])
+        check("settings_back_key",
+              mon.peek(lab["screen_id"])[0] == c["SCR_MENU"]
+              and mon.peek(lab["layout_mode"])[0] == 1,
+              "id=%d mode=%d" % (
+                  mon.peek(lab["screen_id"])[0],
+                  mon.peek(lab["layout_mode"])[0]))
+        tap(mon, lab, by_name["cud"])
+        tap(mon, lab, by_name["return"])
+        hx = c["MENU_ITEM_COL"] * 8 + 4
+        hy = c["MENU_ITEM0_ROW"] * 8 + 4
+        poke_mouse(mon, lab, hx, hy, 0)
+        poke_mouse(mon, lab, hx, hy, 1)
+        poke_mouse(mon, lab, hx, hy, 0)
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if mon.peek(lab["menu_sel"])[0] == 2:
+                break
+            time.sleep(0.05)
+        mark0 = mon.peek(cell_addr(c, c["MENU_ITEM0_ROW"], c["MARK_COL"]))[0]
+        mark1 = mon.peek(cell_addr(c, c["MENU_ITEM1_ROW"], c["MARK_COL"]))[0]
+        check("layout_apply_click",
+              mon.peek(lab["screen_id"])[0] == c["SCR_SETTINGS"]
+              and mon.peek(lab["layout_mode"])[0] == 0
+              and mon.peek(lab["menu_sel"])[0] == 2
+              and mark0 == c["CHECK_CH"] and mark1 == 32,
+              "id=%d mode=%d sel=%d mark %d %d" % (
+                  mon.peek(lab["screen_id"])[0],
+                  mon.peek(lab["layout_mode"])[0],
+                  mon.peek(lab["menu_sel"])[0], mark0, mark1))
+        hy = c["MENU_ITEM2_ROW"] * 8 + 4
+        poke_mouse(mon, lab, hx, hy, 0)
+        poke_mouse(mon, lab, hx, hy, 1)
+        poke_mouse(mon, lab, hx, hy, 0)
+        got = wait_sid(mon, lab, c["SCR_MENU"], timeout=5)
+        check("settings_back_click",
+              got == c["SCR_MENU"] and mon.peek(lab["layout_mode"])[0] == 0,
+              "id=%d mode=%d" % (got, mon.peek(lab["layout_mode"])[0]))
+        tap(mon, lab, by_name["cud"])
+        tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["stop"])
         check("menu_back", mon.peek(lab["screen_id"])[0] == c["SCR_MENU"],
               "id=%d" % mon.peek(lab["screen_id"])[0])
@@ -1308,6 +1374,8 @@ def main():
               "id=%d bg=%d %r node=%d sprite %d,%d hi=%02x" % (
                   mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021),
                   zone_name, mon.peek(lab["map_node"])[0], sx, sy, sh))
+        map_hint = peek_chars(mon, cell_addr(c, 24, 1), 35)
+        check("map_back_hint", b"RUN/STOP = BACK" in map_hint, repr(map_hint))
         check("shot_map", shot(mon, os.path.join(shots, "06_map.png")))
         # Code 32 is the space glyph. It has to be blank, not the path tile.
         blank = bytes(mon.peek(c["FONT"] + 32 * 8, 8))
@@ -1342,6 +1410,10 @@ def main():
         check("walk_lesson", got == lesson_i, "node=%s" % got)
         tap(mon, lab, by_name["return"])
         title = peek_chars(mon, cell_addr(c, c["TITLE_ROW"], c["TITLE_NAME_COL"]), 8)
+        les_hint = peek_chars(mon, cell_addr(
+            c, c["HINT_ROW"], c["HINT_COL"]), c["BACK_HINT_LEN"])
+        check("lesson_back_hint", les_hint == b"RUN/STOP = BACK",
+              repr(les_hint))
         check("lesson_screen",
               mon.peek(lab["screen_id"])[0] == c["SCR_LESSON"]
               and vic_color(mon, 0xD021) == c["BG"]

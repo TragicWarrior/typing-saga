@@ -230,7 +230,7 @@ def build(over=None):
     _stamp(screen, color, c["STATUS_ROW"], c["STATUS_COL"],
            "Mimic PC layout (default)", c["COL_STATUS"])
     _stamp(screen, color, c["HINT_ROW"], c["HINT_COL"],
-           "RUN/STOP GOES BACK", c["COL_HINT"])
+           "RUN/STOP = BACK", c["COL_HINT"])
     stage = "STAGE 1"
     _stamp(screen, color, c["STAGE_ROW"], (40 - len(stage)) // 2, stage,
            c["COL_STAGE"])

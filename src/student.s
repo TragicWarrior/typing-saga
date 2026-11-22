@@ -1009,6 +1009,7 @@ show_who:
         jsr clear_display
         jsr stu_catalog
         jsr draw_who
+        jsr draw_back_hint
         jsr disk_msg
         jmp flush_queue
 
@@ -1132,6 +1133,7 @@ show_name:
         lda #SCR_NAME
         sta screen_id
         jsr draw_name
+        jsr draw_back_hint
         jmp flush_queue
 
 ; name_event: letters, digits, space, and a period. Anything else

@@ -11,6 +11,8 @@ ui_print:       .byte "Print report card"
 ui_set_name:    .byte "SETTINGS"
 ui_pc:          .byte "Mimic PC layout (default)"
 ui_c64:         .byte "Use C64 layout"
+ui_back:        .byte "Back"
+ui_back_hint:   .byte "RUN/STOP = BACK"
 
 .segment "CODE"
 
@@ -130,6 +132,27 @@ draw_items:
         bne @out
         jmp mark_layout
 @out:   rts
+
+; draw_back_hint: "RUN/STOP = BACK" on the bottom row.
+; draw_back_row: the same line on the row in A. Meteor's own hint
+; already owns the bottom row, so it passes the row above.
+draw_back_hint:
+        lda #BACK_HINT_ROW
+draw_back_row:
+        sta draw_row
+        lda #<ui_back_hint
+        sta ptr
+        lda #>ui_back_hint
+        sta ptr + 1
+        lda #BACK_HINT_COL
+        sta draw_col
+        lda #BACK_HINT_LEN
+        sta draw_len
+        lda #COL_HINT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jmp draw_text
 
 ; mark_layout: a check beside the saved layout. The highlight bar is
 ; the row you are about to pick, and it can sit on the other row.
@@ -285,6 +308,7 @@ show_menu:
         lda #SCR_MENU
         sta screen_id
         jsr draw_items
+        jsr draw_back_hint
         jmp flush_queue
 
 show_settings:
@@ -306,7 +330,7 @@ show_settings:
         lda #0
         sta draw_rev
         jsr draw_text
-        lda #2
+        lda #3
         sta menu_count
         lda layout_mode
         sta menu_sel
@@ -330,9 +354,20 @@ show_settings:
         sta menu_row + 1
         lda #MENU_ITEM_COL
         sta menu_col + 1
+        lda #<ui_back
+        sta menu_lo + 2
+        lda #>ui_back
+        sta menu_hi + 2
+        lda #SET_BACK_LEN
+        sta menu_len + 2
+        lda #MENU_ITEM2_ROW
+        sta menu_row + 2
+        lda #MENU_ITEM_COL
+        sta menu_col + 2
         lda #SCR_SETTINGS
         sta screen_id
         jsr draw_items
+        jsr draw_back_hint
         jmp flush_queue
 
 ; show_type: the stage-1 lesson picture. BACK returns to the menu.
@@ -503,9 +538,14 @@ activate:
 @set:   cmp #SCR_SETTINGS
         bne @who
         lda menu_sel
-        sta layout_mode
+        cmp #2
+        bne @lay
+        jmp show_menu
+@lay:   sta layout_mode
         sta prog_layout
         jsr stu_save
+        lda #2                  ; park the bar on Back
+        sta menu_sel
         jsr draw_items
         jmp disk_msg
 @who:   cmp #SCR_WHO

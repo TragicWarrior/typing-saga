@@ -887,6 +887,7 @@ show_tunnel:
 @draw:  lda #SCR_TUNNEL
         sta screen_id
         jsr draw_items
+        jsr draw_back_hint
         jmp flush_queue
 
 ; tunnel_go: the highlighted zone. prog_node NODE_NONE picks its start.
