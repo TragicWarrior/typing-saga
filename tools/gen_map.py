@@ -3,7 +3,9 @@
 
 maps/zoneN.txt is grass, water, trees, rocks, a path, and nodes.
 The binary is a 16-byte header, a 1000-byte screen, a 1000-byte
-colour RAM image, then one 18-byte record per node and a route blob.
+colour RAM image, then one 18-byte record per node, a route blob,
+and the lesson text for this zone. Header bytes 10 and 11 point at
+that text. The lessons are only needed while the zone is resident.
 """
 
 import os
@@ -12,6 +14,7 @@ from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import gen_lessons
 import glyphs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -229,6 +232,10 @@ def pack(built):
     route_at = HDR + 1000 + 1000 + len(nodes) * NODE_SIZE
     hdr[8] = route_at & 255
     hdr[9] = route_at >> 8
+    lesson_at = route_at + len(built["routes"]) * 2
+    hdr[10] = lesson_at & 255
+    hdr[11] = (lesson_at >> 8) & 255
+    lessons = gen_lessons.blob(built["zone"], lesson_at)
     body = bytearray()
     for node in nodes:
         rec = bytearray(NODE_SIZE)
@@ -246,8 +253,8 @@ def pack(built):
     for c, r in built["routes"]:
         blob.append(c)
         blob.append(r)
-    data = bytes(hdr) + bytes(built["screen"]) + bytes(built["color"]) + body + blob
-    if len(data) > 0x1800:
+    data = bytes(hdr) + bytes(built["screen"]) + bytes(built["color"]) + body + blob + lessons
+    if len(data) > 0x1F00:
         raise SystemExit("map is %d bytes" % len(data))
     return data
 

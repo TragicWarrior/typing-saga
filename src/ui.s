@@ -464,7 +464,10 @@ nav_back:
         cmp #SCR_GAME
         beq @stay
         cmp #SCR_GATE
+        beq @stay
+        cmp #SCR_RESULT
         bne @out
+        jmp lesson_commit
 @stay:  jmp show_map
 @out:   rts
 
@@ -485,6 +488,9 @@ activate:
         sta prog_layout
         jmp draw_items
 @tun:   cmp #SCR_TUNNEL
-        bne @out
+        bne @res
         jmp tunnel_go
+@res:   cmp #SCR_RESULT
+        bne @out
+        jmp lesson_commit
 @out:   rts

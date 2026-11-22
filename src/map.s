@@ -798,45 +798,18 @@ enter_node:
         jmp show_tunnel
 @out:   rts
 
-; show_lesson: the typing picture, titled for this stop. BACK returns
-; to the map and does not mark the stop passed.
+; show_lesson / show_gate: the picture, then the drill or the minute
+; test. The zone file holds the text. BACK does not pass the stop.
 show_lesson:
-        ldx map_node
-        jsr node_addr
-        ldy #NODE_NUM
-        lda (ptr),y
-        clc
-        adc #$30
-        sta lesson_digit
+show_gate:
         lda #0
         sta walk_on
         jsr trav_off
         jsr plain_palette
         jsr copy_screen
         jsr copy_color
-        lda #<lesson_title
-        sta ptr
-        lda #>lesson_title
-        sta ptr + 1
-        lda #TITLE_ROW
-        sta draw_row
-        lda #TITLE_NAME_COL
-        sta draw_col
-        lda #LESSON_TITLE_LEN
-        sta draw_len
-        lda #COL_TITLE
-        sta draw_ink
-        lda #0
-        sta draw_rev
-        jsr draw_text
-        lda #0
-        sta cur_r
-        sta cur_c
-        jsr draw_status
         jsr draw_legends
-        jsr draw_cursor
-        lda #SCR_LESSON
-        sta screen_id
+        jsr lesson_open
         jmp flush_queue
 
 ; show_game: placeholder. Nothing is marked passed.
@@ -862,32 +835,6 @@ show_game:
         sta draw_rev
         jsr draw_text
         lda #SCR_GAME
-        sta screen_id
-        jmp flush_queue
-
-; show_gate: placeholder. dbg_pass marks it when it is the next stop.
-show_gate:
-        lda #0
-        sta walk_on
-        jsr trav_off
-        jsr plain_palette
-        jsr clear_display
-        lda #<gate_msg
-        sta ptr
-        lda #>gate_msg
-        sta ptr + 1
-        lda #GATE_ROW
-        sta draw_row
-        lda #GATE_COL
-        sta draw_col
-        lda #GATE_LEN
-        sta draw_len
-        lda #COL_TITLE
-        sta draw_ink
-        lda #0
-        sta draw_rev
-        jsr draw_text
-        lda #SCR_GATE
         sta screen_id
         jmp flush_queue
 

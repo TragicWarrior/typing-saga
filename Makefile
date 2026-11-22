@@ -31,7 +31,7 @@ $(GEN)/font.bin: tools/gen_font.py tools/glyphs.py | $(GEN)
 $(GEN)/sprite.bin $(GEN)/traveller.bin &: tools/gen_sprite.py | $(GEN)
 	$(PYTHON) tools/gen_sprite.py
 
-$(GEN)/zone1.bin $(GEN)/zone2.bin &: tools/gen_map.py tools/glyphs.py maps/zone1.txt maps/zone2.txt | $(GEN)
+$(GEN)/zone1.bin $(GEN)/zone2.bin &: tools/gen_map.py tools/gen_lessons.py tools/glyphs.py tools/keys.py data/words.txt maps/zone1.txt maps/zone2.txt | $(GEN)
 	$(PYTHON) tools/gen_map.py
 
 $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc &: tools/gen_screen.py tools/keys.py tools/glyphs.py tools/consts.py $(SRC)/constants.inc | $(GEN)
@@ -40,7 +40,7 @@ $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc &: tools/gen_screen.py tools/
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/map.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/sprite.bin $(GEN)/traveller.bin $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc | $(BUILD)
+$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/map.s $(SRC)/lesson.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/sprite.bin $(GEN)/traveller.bin $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc | $(BUILD)
 	$(CA65) --cpu 6502 -g -I $(SRC) -o $@ $(SRC)/main.s
 
 $(BUILD)/zone1.o: $(SRC)/zone.s $(SRC)/constants.inc $(GEN)/zone1.bin map.cfg | $(BUILD)

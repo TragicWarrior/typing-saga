@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Lesson text for the two zones that have maps.
+
+The text is appended to that zone's packed file. A lesson is only
+needed while its zone is loaded. Drills use the new keys. Lesson 5
+and the gate use data/words.txt, which we wrote. No third-party list.
+
+PC home row is a s d f j k l ; and C64 uses : for that same pinky key.
+Zone 2 adds the top row in the same finger order as zone 1: index,
+middle, ring, pinky. Words use letters only, so both layouts share them.
+The gate repeats those words and the pinky key until it is long enough
+for a one-minute test, and never past 240 characters.
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import consts
+import keys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REC = 10
+FLAG_GATE = 1
+MAX_LEN = 240
+GATE_MIN = 160
+
+# Zone 1 mirrors the home-row introduction. Zone 2 introduces the key
+# above each of those, in the same order.
+PAIRS = {
+    1: ("fj", "dk", "sl", "a;"),
+    2: ("ru", "ei", "wo", "qp"),
+}
+C64_PINKY = {1: "a:", 2: "qp"}
+HOME = set("asdfjkl")
+TOP = set("qwertyuiop")
+
+
+def load_words():
+    path = os.path.join(ROOT, "data", "words.txt")
+    words = []
+    for line in open(path):
+        word = line.strip().lower()
+        if word and word not in words:
+            words.append(word)
+    return words
+
+
+def drill(pair):
+    """Four of each key, then alternating groups. pair is two characters."""
+    left, right = pair[0], pair[1]
+    return " ".join([
+        left * 4,
+        right * 4,
+        (left + right) * 4,
+        (right + left) * 4,
+        left + left + right + right + left + right,
+    ])
+
+
+def words_for(letters, limit):
+    chosen = []
+    size = 0
+    for word in load_words():
+        if not set(word) <= letters:
+            continue
+        extra = len(word) if not chosen else len(word) + 1
+        if size + extra > limit:
+            continue
+        chosen.append(word)
+        size += extra
+    if len(chosen) < 4:
+        raise SystemExit("not enough words for %s" % "".join(sorted(letters)))
+    return " ".join(chosen)
+
+
+def letters_for(zone):
+    if zone == 1:
+        return set(HOME)
+    return set(HOME) | set(TOP)
+
+
+def gate_text(zone, pinky):
+    """Long enough that a careful typist is still going at one minute."""
+    base = words_for(letters_for(zone), 80)
+    spice = " " + (pinky * 3) + " a" + pinky + " "
+    text = base
+    while len(text) < GATE_MIN:
+        text += spice + base
+    return text[:MAX_LEN]
+
+
+def lesson_strings(zone):
+    """Six pairs of (id, flags, pc, c64). Id 0 is the gate."""
+    if zone not in PAIRS:
+        raise SystemExit("no lessons for zone %d" % zone)
+    pinky_pc = PAIRS[zone][3][1]
+    pinky_c64 = C64_PINKY[zone][1]
+    out = []
+    for index, pair in enumerate(PAIRS[zone]):
+        pc = drill(pair)
+        c64_pair = pair
+        if index == 3:
+            c64_pair = C64_PINKY[zone]
+        c64 = drill(c64_pair)
+        out.append((index + 1, 0, pc, c64))
+    words = words_for(letters_for(zone), 120)
+    out.append((5, 0, words, words))
+    out.append((0, FLAG_GATE, gate_text(zone, pinky_pc), gate_text(zone, pinky_c64)))
+    return out
+
+
+def text_for(zone, lesson_id, layout):
+    """One layout's string. lesson_id 0 is the gate. layout is 'pc' or 'c64'."""
+    for ident, _flags, pc, c64 in lesson_strings(zone):
+        if ident == lesson_id:
+            return pc if layout == "pc" else c64
+    raise SystemExit("no lesson %s in zone %d" % (lesson_id, zone))
+
+
+def blob(zone, base):
+    """Directory plus strings. Offsets are from MAP_BASE, so base is where
+    this blob will sit in the unpacked image."""
+    items = lesson_strings(zone)
+    directory = 1 + len(items) * REC
+    raw = bytearray([len(items)])
+    cursor = base + directory
+    body = bytearray()
+    for ident, flags, pc, c64 in items:
+        for text in (pc, c64):
+            if not text or len(text) > MAX_LEN:
+                raise SystemExit("lesson %s zone %d is %d" % (ident, zone, len(text)))
+        rec = bytearray(REC)
+        rec[0] = ident
+        rec[1] = flags
+        rec[2] = cursor & 255
+        rec[3] = (cursor >> 8) & 255
+        rec[4] = len(pc) & 255
+        rec[5] = 0
+        cursor += len(pc)
+        rec[6] = cursor & 255
+        rec[7] = (cursor >> 8) & 255
+        rec[8] = len(c64) & 255
+        rec[9] = 0
+        cursor += len(c64)
+        raw += rec
+        body += pc.encode("ascii")
+        body += c64.encode("ascii")
+    return bytes(raw) + bytes(body)
+
+
+def grade(typed, correct, errors, seconds, zone):
+    """Integer grading, the same truncating division the 6502 uses.
+
+    Gross WPM is characters / 5 / minutes, which is (typed * 12) / seconds.
+    Net subtracts errors per minute. Accuracy is correct / typed.
+    A star needs both the WPM and the accuracy for that star.
+    """
+    if seconds <= 0 or typed <= 0:
+        return {"gross": 0, "net": 0, "acc": 0, "stars": 0}
+    gross = (typed * 12) // seconds
+    net = gross - (errors * 60) // seconds
+    if net < 0:
+        net = 0
+    acc = (correct * 100) // typed
+    stars = 0
+    c = consts.load()
+    prefix = "Z1_" if zone <= 1 else "Z2_"
+    ladder = (
+        (3, c[prefix + "STAR3_WPM"], c[prefix + "STAR3_ACC"]),
+        (2, c[prefix + "STAR2_WPM"], c[prefix + "STAR2_ACC"]),
+        (1, c[prefix + "PASS_WPM"], c[prefix + "PASS_ACC"]),
+    )
+    for count, wpm, need in ladder:
+        if net >= wpm and acc >= need:
+            stars = count
+            break
+    return {"gross": gross, "net": net, "acc": acc, "stars": stars}
+
+
+def _check():
+    built = keys.build()
+    tables = keys.matrix_tables(built["keys"], built["c"])
+    plain = {
+        "pc": set(tables["pc_plain"]),
+        "c64": set(tables["c64_plain"]),
+    }
+    for zone in (1, 2):
+        for ident, _flags, pc, c64 in lesson_strings(zone):
+            for layout, text in (("pc", pc), ("c64", c64)):
+                missing = [ch for ch in text if ord(ch) not in plain[layout]]
+                if missing:
+                    raise SystemExit(
+                        "zone %d lesson %s %s missing %s" % (
+                            zone, ident, layout, "".join(sorted(set(missing)))))
+            print("zone %d id %s pc %d c64 %d" % (zone, ident, len(pc), len(c64)))
+
+
+if __name__ == "__main__":
+    _check()

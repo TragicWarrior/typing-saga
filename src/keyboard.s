@@ -144,6 +144,15 @@ edges_and_paint:
         beq @paint
         cmp #SCR_LESSON
         bne @skip               ; the keyboard picture is not on this screen
+        ; Releasing the prompted key must leave it lit. The prompt owns
+        ; that cell until the cursor moves to a different character.
+        lda idown
+        bne @paint
+        ldx index
+        cpx flash_key
+        bne @paint
+        lda #1
+        sta idown
 @paint: jsr paint_one
 @skip:  ldx index
         inx

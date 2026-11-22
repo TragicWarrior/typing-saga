@@ -140,6 +140,7 @@ SCR_GAME        = 5
 SCR_GATE        = 6
 SCR_TUNNEL      = 7
 SCR_MAP         = 8
+SCR_RESULT      = 9
 
 ; 1351 in control port 1. Bits 7-6 of $DC00 select the SID pot mux:
 ; 01 is port 1, 10 is port 2. $7F keeps bits 5-0 high (no extra row)
@@ -273,3 +274,43 @@ ZONE2_NAME_LEN  = 9
 PROG_FILE_VER   = 1
 PROG_PASSED_OFF = 5
 PROG_STARS_OFF  = 13
+
+; Lesson text lives in the zone image. Header bytes 10 and 11 are the
+; directory's offset from MAP_BASE. A drill holds the cursor on a wrong
+; key. The gate moves on, and it also ends at GATE_SECS. LES_W is 32 so
+; the column is the low five bits. A string is at most 240 characters.
+MAP_LES         = 10
+LES_REC         = 10
+LES_FLAG_GATE   = 1
+DRILL_HOLD      = 1
+GATE_MOVE       = 2
+GATE_SECS       = 60
+LES_W           = 32
+LES_ROW0        = 4
+LES_CUR_ROW     = 5
+LES_ROW1        = 6
+LES_COL         = 1
+HUD_ROW         = 2
+HUD_COL         = 1
+LES_OK          = 5
+LES_BAD         = 2
+LES_AHEAD       = 1
+LES_MARK_N      = 30
+KEY_ERR_N       = 64
+SESS_KEEP       = 8
+SESS_SIZE       = 5
+
+; Both the net WPM and the accuracy are required. Zone 2 uses zone 1's
+; bar until that is changed. The table repeats zone 1 for zones 3-8.
+Z1_PASS_WPM     = 10
+Z1_PASS_ACC     = 90
+Z1_STAR2_WPM    = 15
+Z1_STAR2_ACC    = 95
+Z1_STAR3_WPM    = 20
+Z1_STAR3_ACC    = 98
+Z2_PASS_WPM     = 10
+Z2_PASS_ACC     = 90
+Z2_STAR2_WPM    = 15
+Z2_STAR2_ACC    = 95
+Z2_STAR3_WPM    = 20
+Z2_STAR3_ACC    = 98

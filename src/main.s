@@ -132,6 +132,7 @@ main:
 main_loop:
         jsr poll_walk
         jsr poll_pass
+        jsr poll_lesson
         lda q_r
         cmp q_w
         beq main_loop
@@ -159,9 +160,7 @@ handle_event:
         bne @keys
         jmp show_menu
 @lesson:
-        cmp #EV_BACK
-        bne @keys
-        jmp show_map
+        jmp lesson_event
 @keys:  cmp #EV_DEL
         bne @not_del
         jmp do_del
@@ -176,10 +175,12 @@ handle_event:
 @ignore:
         rts
 
+; clear_bss: two pages. The lesson state sits past the first $100.
 clear_bss:
         ldx #0
         lda #0
 @c:     sta $0400,x
+        sta $0500,x
         inx
         bne @c
         rts
@@ -188,6 +189,7 @@ clear_bss:
 .include "keyboard.s"
 .include "ui.s"
 .include "map.s"
+.include "lesson.s"
 
 .segment "RODATA"
 

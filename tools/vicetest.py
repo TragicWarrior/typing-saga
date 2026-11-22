@@ -19,6 +19,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import consts
+import gen_lessons
 import gen_map
 import glyphs
 import keys
@@ -370,6 +371,30 @@ def poke_mouse(mon, lab, x, y, btn):
     wait_frames(mon, lab, 4)
 
 
+def glyph_key(by_name, ch):
+    """Matrix key that types this lesson character unshifted."""
+    if ch == " ":
+        return by_name["space"]
+    if ch in (";", ":"):
+        return by_name["colon"]
+    return by_name[ch.upper()]
+
+
+def type_drill(mon, lab, by_name, text, wrong):
+    """One wrong key, then the drill. The debug clock is set before the
+    key that finishes it, so the grade does not depend on the CIA."""
+    tap(mon, lab, wrong)
+    last = len(text) - 1
+    for index, ch in enumerate(text):
+        if index == last:
+            mon.poke_many([
+                (lab["dbg_secs"], 10),
+                (lab["dbg_secs"] + 1, 0),
+                (lab["dbg_time"], 1),
+            ])
+        tap(mon, lab, glyph_key(by_name, ch))
+
+
 def wait_node(mon, lab, node, timeout=4):
     """Poll until the traveller's node matches. Returns the last id."""
     deadline = time.time() + timeout
@@ -409,7 +434,9 @@ def main():
     for name in ("ready", "layout_mode", "frames", "dbg_row", "dbg_col",
                  "dbg_shift", "screen_id", "menu_sel", "dbg_mouse",
                  "mouse_x", "mouse_y", "map_node", "prog_zone",
-                 "prog_passed", "dbg_pass", "dbg_stars"):
+                 "prog_passed", "dbg_pass", "dbg_stars",
+                 "sess_gross", "sess_net", "sess_acc", "sess_stars",
+                 "les_errors", "dbg_time", "dbg_secs"):
         if name not in lab:
             raise SystemExit("label file has no %s" % name)
     c = consts.load()
