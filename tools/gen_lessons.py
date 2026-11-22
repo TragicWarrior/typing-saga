@@ -48,15 +48,23 @@ def load_words():
 
 
 def drill(pair):
-    """Four of each key, then alternating groups. pair is two characters."""
+    """Four of each key, then alternating groups, repeated to about 100.
+
+    pair is two characters. The pattern stays under 110 so three copies
+    still fit the lesson length limit.
+    """
     left, right = pair[0], pair[1]
-    return " ".join([
+    once = " ".join([
         left * 4,
         right * 4,
         (left + right) * 4,
         (right + left) * 4,
         left + left + right + right + left + right,
     ])
+    text = once
+    while len(text) < 100 and len(text) + 1 + len(once) <= 110:
+        text += " " + once
+    return text
 
 
 def words_for(letters, limit):
@@ -154,29 +162,38 @@ def grade(typed, correct, errors, seconds, zone):
     """Integer grading, the same truncating division the 6502 uses.
 
     Gross WPM is characters / 5 / minutes, which is (typed * 12) / seconds.
-    Net subtracts errors per minute. Accuracy is correct / typed.
-    A star needs both the WPM and the accuracy for that star.
+    A mistake changes accuracy only. Accuracy is correct / typed even
+    when the clock is still stopped. A star needs both the gross WPM
+    and the accuracy for that star. errors is accepted so callers can
+    keep the old argument list; it is not part of the score.
     """
-    if seconds <= 0 or typed <= 0:
-        return {"gross": 0, "net": 0, "acc": 0, "stars": 0}
-    gross = (typed * 12) // seconds
-    net = gross - (errors * 60) // seconds
-    if net < 0:
-        net = 0
+    del errors
+    if typed <= 0:
+        return {"gross": 0, "acc": 0, "stars": 0}
     acc = (correct * 100) // typed
+    if seconds <= 0:
+        gross = 0
+    else:
+        gross = (typed * 12) // seconds
     stars = 0
     c = consts.load()
-    prefix = "Z1_" if zone <= 1 else "Z2_"
+    if zone <= 1:
+        z = 1
+    elif zone >= 8:
+        z = 8
+    else:
+        z = zone
+    prefix = "Z%d_" % z
     ladder = (
         (3, c[prefix + "STAR3_WPM"], c[prefix + "STAR3_ACC"]),
         (2, c[prefix + "STAR2_WPM"], c[prefix + "STAR2_ACC"]),
         (1, c[prefix + "PASS_WPM"], c[prefix + "PASS_ACC"]),
     )
     for count, wpm, need in ladder:
-        if net >= wpm and acc >= need:
+        if gross >= wpm and acc >= need:
             stars = count
             break
-    return {"gross": gross, "net": net, "acc": acc, "stars": stars}
+    return {"gross": gross, "acc": acc, "stars": stars}
 
 
 def _check():

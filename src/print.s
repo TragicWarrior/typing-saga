@@ -25,7 +25,7 @@ rpt_session:    .byte "SESSION "
 rpt_layout:     .byte "LAYOUT "
 lay_pc:         .byte "Mimic PC layout"
 lay_c64:        .byte "Use C64 layout"
-rpt_net:        .byte " NET "
+rpt_net:        .byte " WPM "
 rpt_acc:        .byte " ACC "
 rpt_best:       .byte "BEST "
 rpt_grade:      .byte "GRADE "
@@ -173,7 +173,7 @@ prn_header:
 @lay:   jsr prn_str
         jmp prn_cr
 
-; prn_attempts: one line each, and remember the best net.
+; prn_attempts: one line each, and remember the best gross.
 ; Ties keep the earlier attempt. dos_dig is the record index.
 prn_attempts:
         lda #0
@@ -189,7 +189,7 @@ prn_attempts:
         jmp @next
 @out:   rts
 
-; prn_one: X is the record. "Z1 S1 NET 36 ACC 97 **".
+; prn_one: X is the record. "Z1 S1 WPM 36 ACC 97 **".
 prn_one:
         stx dos_dig
         lda #'Z'
@@ -244,7 +244,7 @@ prn_one:
         sta prn_idx
 @out:   rts
 
-; prn_summary: best net, letter, three session keys, change vs the file.
+; prn_summary: best gross, letter, three session keys, change vs the file.
 prn_summary:
         lda #<rpt_best
         ldx #>rpt_best

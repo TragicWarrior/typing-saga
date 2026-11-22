@@ -28,7 +28,7 @@ div_n:          .res 2
 div_d:          .res 2
 div_r:          .res 2
 sess_gross:     .res 1
-sess_net:       .res 1
+sess_net:       .res 1          ; not a score; kept so later BSS stays put
 sess_acc:       .res 1
 sess_stars:     .res 1
 sess_stop:      .res 1
@@ -44,6 +44,8 @@ sess_prior:     .res 8
 les_mark:       .res 30
 wch:            .res 3
 wcnt:           .res 3
+next_wpm:       .res 1
+next_acc:       .res 1
 
 .segment "CODE"
 
@@ -306,9 +308,9 @@ lesson_commit:
         jsr show_map
         jmp disk_msg
 
-; log_attempt: eight records of zone, stop, net, accuracy, stars.
-; sess_prior keeps the file's best net for that stop from before this
-; commit. stu_note fills it while the old best is still in best_wpm.
+; log_attempt: eight records of zone, stop, gross WPM, accuracy, stars.
+; sess_prior keeps the file's previous best gross for that stop.
+; stu_note fills it while the old best is still in best_wpm.
 log_attempt:
         lda sess_n
         cmp #SESS_KEEP
@@ -336,7 +338,7 @@ log_attempt:
         sta sess_log,x
         lda sess_stop
         sta sess_log + 1,x
-        lda sess_net
+        lda sess_gross
         sta sess_log + 2,x
         lda sess_acc
         sta sess_log + 3,x
@@ -983,37 +985,17 @@ live_acc:
         sta div_n + 1
         rts
 
-; grade: sess_gross, sess_net, sess_acc, sess_stars. Net is never negative.
+; grade: sess_gross, sess_acc, sess_stars. Speed is gross WPM.
+; A mistake changes accuracy only. Accuracy is computed whenever a
+; character was typed, including a city hit before the clock starts.
 grade:
         lda #0
         sta sess_gross
         sta sess_net
         sta sess_acc
         sta sess_stars
-        jsr clock_read
-        lda clock_s
-        ora clock_s + 1
-        beq @stars
         lda les_typed
         beq @stars
-        lda clock_s
-        sta div_d
-        lda clock_s + 1
-        sta div_d + 1
-        jsr mul_typed_12
-        jsr div16
-        jsr clamp_byte
-        sta sess_gross
-        jsr mul_err_60
-        jsr div16
-        jsr clamp_byte
-        sta clock_dig
-        lda sess_gross
-        sec
-        sbc clock_dig
-        bcs @net
-        lda #0
-@net:   sta sess_net
         lda les_correct
         sta mul_a
         lda #0
@@ -1033,6 +1015,18 @@ grade:
         jsr div16
         jsr clamp_byte
         sta sess_acc
+        jsr clock_read
+        lda clock_s
+        ora clock_s + 1
+        beq @stars
+        lda clock_s
+        sta div_d
+        lda clock_s + 1
+        sta div_d + 1
+        jsr mul_typed_12
+        jsr div16
+        jsr clamp_byte
+        sta sess_gross
 @stars: jsr pick_stars
         rts
 
@@ -1066,35 +1060,6 @@ mul_typed_12:
         sta div_n
         lda div_n + 1
         adc div_r + 1
-        sta div_n + 1
-        rts
-
-; mul_err_60: div_n = les_errors * 60. That is *64 minus *4.
-; The *4 is a 16-bit shift so a count past 63 does not drop a carry.
-mul_err_60:
-        lda les_errors
-        sta div_n
-        lda #0
-        sta div_n + 1
-        ldx #6
-@s:     asl div_n
-        rol div_n + 1
-        dex
-        bne @s
-        lda les_errors
-        sta div_r
-        lda #0
-        sta div_r + 1
-        asl div_r
-        rol div_r + 1
-        asl div_r
-        rol div_r + 1
-        sec
-        lda div_n
-        sbc div_r
-        sta div_n
-        lda div_n + 1
-        sbc div_r + 1
         sta div_n + 1
         rts
 
@@ -1134,7 +1099,7 @@ pick_stars:
         clc
         adc clock_dig
         tax
-        lda sess_net
+        lda sess_gross
         cmp star_tab + 4,x
         bcc @two
         lda sess_acc
@@ -1143,7 +1108,7 @@ pick_stars:
         lda #3
         sta sess_stars
         rts
-@two:   lda sess_net
+@two:   lda sess_gross
         cmp star_tab + 2,x
         bcc @one
         lda sess_acc
@@ -1152,7 +1117,7 @@ pick_stars:
         lda #2
         sta sess_stars
         rts
-@one:   lda sess_net
+@one:   lda sess_gross
         cmp star_tab,x
         bcc @out
         lda sess_acc
@@ -1197,7 +1162,7 @@ div16:
         bne @bit
         rts
 
-; show_result: gross, net, accuracy, errors, stars, and the worst keys.
+; show_result: gross, accuracy, the next star, errors, and the worst keys.
 show_result:
         jsr plain_palette
         jsr clear_display
@@ -1247,14 +1212,6 @@ show_result:
         lda #RES_GROSS_ROW
         jsr label_at
         lda sess_gross
-        jsr digits_at_8
-        lda #<res_net
-        sta clock_dig
-        ldx #>res_net
-        ldy #3
-        lda #RES_NET_ROW
-        jsr label_at
-        lda sess_net
         jsr digits_at_8
         lda #<res_acc
         sta clock_dig
@@ -1311,6 +1268,7 @@ show_result:
         ldy #16
         lda #RES_GO_ROW
         jsr label_at
+        jsr draw_target
         lda #SCR_RESULT
         sta screen_id
         jsr draw_back_hint
@@ -1429,6 +1387,147 @@ hud_ink_a:
         bne @k
         rts
 
+; draw_target: a tick or a cross beside gross and accuracy, then the
+; rung above the stars just earned. Three stars says ALL 3 STARS!
+; and still marks that top rung. digits_at_8 has already painted
+; those rows, so the mark ink is applied after the numbers.
+draw_target:
+        jsr next_bar
+        php
+        lda #RES_GROSS_ROW
+        sta draw_row
+        lda sess_gross
+        ldx next_wpm
+        jsr mark_bar
+        lda #RES_ACC_ROW
+        sta draw_row
+        lda sess_acc
+        ldx next_acc
+        jsr mark_bar
+        plp
+        bcc @line
+        lda #<res_all
+        sta ptr
+        lda #>res_all
+        sta ptr + 1
+        lda #RES_ALL_LEN
+        sta draw_len
+        lda #RES_NEXT_ROW
+        sta draw_row
+        lda #1
+        sta draw_col
+        lda #COL_TEXT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda #RES_NEXT_ROW
+        jmp hud_ink_a
+@line:  lda #1
+        sta draw_col
+        lda #<res_next
+        sta ptr
+        lda #>res_next
+        sta ptr + 1
+        lda #RES_NEXT_LEN
+        jsr @piece
+        lda #RES_NEXT_ROW
+        jsr row_addr
+        ldy #RES_NEXT_LEN + 1
+        lda next_wpm
+        jsr two_digits
+        iny
+        sty draw_col
+        lda #<res_mid
+        sta ptr
+        lda #>res_mid
+        sta ptr + 1
+        lda #RES_MID_LEN
+        jsr @piece
+        lda #RES_NEXT_ROW
+        jsr row_addr
+        ldy #RES_NEXT_LEN + 1 + 2 + RES_MID_LEN
+        lda next_acc
+        jsr two_digits
+        iny
+        lda #$25                ; '%'
+        sta (cptr),y
+        lda #RES_NEXT_ROW
+        jmp hud_ink_a
+@piece: sta draw_len
+        lda #RES_NEXT_ROW
+        sta draw_row
+        lda #COL_TEXT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jmp draw_text
+
+; next_bar: next_wpm and next_acc are the rung above sess_stars.
+; Stars 0 names the pass line, 1 the two-star line, and 2 or 3 the
+; three-star line. Carry is set when the student already has 3.
+; Zone 0 is shown as zone 1. The index matches pick_stars.
+next_bar:
+        lda prog_zone
+        bne @nz
+        lda #1
+@nz:    sec
+        sbc #1
+        cmp #8
+        bcc @ix
+        lda #0
+@ix:    asl
+        sta clock_dig
+        asl
+        clc
+        adc clock_dig
+        sta clock_dig
+        lda sess_stars
+        cmp #3
+        php
+        bcc @use
+        lda #2
+@use:   asl
+        clc
+        adc clock_dig
+        tax
+        lda star_tab,x
+        sta next_wpm
+        lda star_tab + 1,x
+        sta next_acc
+        plp
+        rts
+
+; mark_bar: draw_row is set. A is the student's number, X the target.
+; CHECK_CH in LES_OK when A reached X, otherwise X in LES_BAD.
+mark_bar:
+        sta clock_dig
+        cpx clock_dig
+        beq @tick
+        bcc @tick
+        lda #'X'
+        ldx #LES_BAD
+        bne @put
+@tick:  lda #CHECK_CH
+        ldx #LES_OK
+@put:   pha
+        txa
+        pha
+        lda draw_row
+        jsr row_addr
+        ldy #RES_MARK_COL
+        pla
+        tax
+        pla
+        sta (cptr),y
+        lda cptr + 1
+        clc
+        adc #>(COLORRAM - SCREEN)
+        sta cptr + 1
+        txa
+        sta (cptr),y
+        rts
+
 ; worst_keys: the three expected keys missed most often this attempt.
 worst_keys:
         lda #<key_now
@@ -1514,10 +1613,14 @@ gate_title:
         .byte "ZONE GATE  "
 res_gross:
         .byte "GROSS"
-res_net:
-        .byte "NET"
 res_acc:
         .byte "ACC"
+res_next:
+        .byte "NEXT *: "
+res_mid:
+        .byte " WPM AND "
+res_all:
+        .byte "ALL 3 STARS!"
 res_err:
         .byte "ERRORS"
 res_star:
@@ -1539,11 +1642,11 @@ res_again:
 star_tab:
         .byte Z1_PASS_WPM, Z1_PASS_ACC, Z1_STAR2_WPM, Z1_STAR2_ACC, Z1_STAR3_WPM, Z1_STAR3_ACC
         .byte Z2_PASS_WPM, Z2_PASS_ACC, Z2_STAR2_WPM, Z2_STAR2_ACC, Z2_STAR3_WPM, Z2_STAR3_ACC
-        .byte Z1_PASS_WPM, Z1_PASS_ACC, Z1_STAR2_WPM, Z1_STAR2_ACC, Z1_STAR3_WPM, Z1_STAR3_ACC
-        .byte Z1_PASS_WPM, Z1_PASS_ACC, Z1_STAR2_WPM, Z1_STAR2_ACC, Z1_STAR3_WPM, Z1_STAR3_ACC
-        .byte Z1_PASS_WPM, Z1_PASS_ACC, Z1_STAR2_WPM, Z1_STAR2_ACC, Z1_STAR3_WPM, Z1_STAR3_ACC
-        .byte Z1_PASS_WPM, Z1_PASS_ACC, Z1_STAR2_WPM, Z1_STAR2_ACC, Z1_STAR3_WPM, Z1_STAR3_ACC
-        .byte Z1_PASS_WPM, Z1_PASS_ACC, Z1_STAR2_WPM, Z1_STAR2_ACC, Z1_STAR3_WPM, Z1_STAR3_ACC
-        .byte Z1_PASS_WPM, Z1_PASS_ACC, Z1_STAR2_WPM, Z1_STAR2_ACC, Z1_STAR3_WPM, Z1_STAR3_ACC
+        .byte Z3_PASS_WPM, Z3_PASS_ACC, Z3_STAR2_WPM, Z3_STAR2_ACC, Z3_STAR3_WPM, Z3_STAR3_ACC
+        .byte Z4_PASS_WPM, Z4_PASS_ACC, Z4_STAR2_WPM, Z4_STAR2_ACC, Z4_STAR3_WPM, Z4_STAR3_ACC
+        .byte Z5_PASS_WPM, Z5_PASS_ACC, Z5_STAR2_WPM, Z5_STAR2_ACC, Z5_STAR3_WPM, Z5_STAR3_ACC
+        .byte Z6_PASS_WPM, Z6_PASS_ACC, Z6_STAR2_WPM, Z6_STAR2_ACC, Z6_STAR3_WPM, Z6_STAR3_ACC
+        .byte Z7_PASS_WPM, Z7_PASS_ACC, Z7_STAR2_WPM, Z7_STAR2_ACC, Z7_STAR3_WPM, Z7_STAR3_ACC
+        .byte Z8_PASS_WPM, Z8_PASS_ACC, Z8_STAR2_WPM, Z8_STAR2_ACC, Z8_STAR3_WPM, Z8_STAR3_ACC
 
 .segment "CODE"

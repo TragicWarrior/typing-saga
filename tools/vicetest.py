@@ -443,6 +443,30 @@ def node_named(built, kind, number=None):
     raise SystemExit("missing node")
 
 
+def target_line(c, zone, stars):
+    """The results rung, the same choice as next_bar in lesson.s.
+
+    Stars 0 names the pass line, 1 the two-star line, and 2 or 3 the
+    three-star line. Three stars still compares against that top line.
+    Zone 0 and zone 9 or higher are shown as zone 1.
+    """
+    if zone <= 0 or zone >= 9:
+        zone = 1
+    if stars <= 0:
+        rung = "PASS"
+    elif stars == 1:
+        rung = "STAR2"
+    else:
+        rung = "STAR3"
+    wpm = c["Z%d_%s_WPM" % (zone, rung)]
+    acc = c["Z%d_%s_ACC" % (zone, rung)]
+    if stars >= 3:
+        text = b"ALL 3 STARS!"
+    else:
+        text = ("NEXT *: %02d WPM AND %02d%%" % (wpm, acc)).encode("ascii")
+    return wpm, acc, text
+
+
 def screen_text(data):
     chars = []
     for byte in data:
@@ -466,8 +490,8 @@ REPORT_TEXT = (
     "NAME ADA\n"
     "SESSION 4\n"
     "LAYOUT Mimic PC layout\n"
-    "Z1 S1 NET 36 ACC 97 **\n"
-    "Z1 S2 NET 20 ACC 90 *\n"
+    "Z1 S1 WPM 36 ACC 97 **\n"
+    "Z1 S2 WPM 20 ACC 90 *\n"
     "BEST 36\n"
     "GRADE B\n"
     "WORST f d\n"
@@ -555,10 +579,13 @@ def check_student_disk(disk, lab, c, by_name, check):
     except (SystemExit, ValueError) as exc:
         check("student_file", False, str(exc))
         return
+    lesson1 = gen_lessons.text_for(1, 1, "pc")
+    scored = gen_lessons.grade(
+        len(lesson1) + 1, len(lesson1), 1, 10, 1)
     ok = (got["ver"] == 1 and got["zone"] == 1 and got["node"] == 0xFF
           and got["passed"][0] == 7 and (got["open"] & 2) != 0
-          and got["wpm"][0] == 36 and got["acc"][0] == 97
-          and got["stars"][0] == 2 and got["sessions"] >= 1
+          and got["wpm"][0] == scored["gross"] and got["acc"][0] == scored["acc"]
+          and got["stars"][0] == scored["stars"] and got["sessions"] >= 1
           and any(got["keys"]))
     check("student_file", ok,
           "zone=%d node=%d passed=%d open=%d wpm=%d acc=%d stars=%d sess=%d" % (
@@ -810,22 +837,24 @@ def check_meteor(disk, lab, c, by_name, check):
         typed0 = mon.peek(lab["les_typed"])[0]
         err0 = mon.peek(lab["les_errors"])[0]
         spawned0 = mon.peek(c["MET_SPAWNED"])[0]
+        remain = slot["len"] - slot["pos"]
         mon.poke_many([(c["MET_SLOTS"] + slot["i"] * c["MET_WSIZE"]
                         + c["W_ROW"], 20)])
         force_one_step(mon, lab, c)
         # The hit clears the word, then the same step spawns the next one
         # because the quota is not finished. The slot is in use again.
+        # Each untyped letter counts as typed-and-wrong.
         nxt = meteor_falling(mon, c)
         check("meteor_city",
-              mon.peek(lab["les_errors"])[0] == err0 + 1
-              and mon.peek(lab["les_typed"])[0] == typed0
-              and typed0 == 0 and err0 == 0
+              mon.peek(lab["les_errors"])[0] == err0 + remain
+              and mon.peek(lab["les_typed"])[0] == typed0 + remain
+              and typed0 == 0 and err0 == 0 and remain > 0
               and mon.peek(c["MET_SPAWNED"])[0] == spawned0 + 1
               and nxt is not None
               and nxt["row"] <= c["MET_ROW0"] + 1,
-              "err %d -> %d typed %d -> %d spawned %d -> %d row=%s" % (
+              "err %d -> %d typed %d -> %d remain %d spawned %d -> %d row=%s" % (
                   err0, mon.peek(lab["les_errors"])[0],
-                  typed0, mon.peek(lab["les_typed"])[0],
+                  typed0, mon.peek(lab["les_typed"])[0], remain,
                   spawned0, mon.peek(c["MET_SPAWNED"])[0],
                   None if nxt is None else nxt["row"]))
 
@@ -995,7 +1024,7 @@ def check_meteor(disk, lab, c, by_name, check):
             c, c["TITLE_ROW"], c["TITLE_NAME_COL"]), c["MET_NAME_LEN"])
         verdict = peek_chars(mon, cell_addr(c, c["RES_PASS_ROW"], 1),
                              c["RES_PASS_LEN"])
-        net = mon.peek(lab["sess_net"])[0]
+        gross = mon.peek(lab["sess_gross"])[0]
         acc = mon.peek(lab["sess_acc"])[0]
         stars_n = mon.peek(lab["sess_stars"])[0]
         errs = mon.peek(lab["les_errors"])[0]
@@ -1003,14 +1032,14 @@ def check_meteor(disk, lab, c, by_name, check):
               title == b"METEOR"
               and verdict == b"PASSED"
               and cell_ink(mon, c, c["RES_PASS_ROW"], 1) == c["LES_OK"]
-              and errs == 0 and acc == 100 and net >= 10 and stars_n >= 1,
-              "title=%r verdict=%r net=%d acc=%d stars=%d err=%d" % (
-                  title, verdict, net, acc, stars_n, errs))
+              and errs == 0 and acc == 100 and gross >= 10 and stars_n >= 1,
+              "title=%r verdict=%r gross=%d acc=%d stars=%d err=%d" % (
+                  title, verdict, gross, acc, stars_n, errs))
         tap(mon, lab, by_name["return"])
         back = wait_sid(mon, lab, c["SCR_MAP"])
         after_wpm = mon.peek(lab["best_wpm"] + slot_i)[0]
         after_stars = mon.peek(lab["prog_stars"] + slot_i)[0]
-        want_wpm = net if net > before_wpm else before_wpm
+        want_wpm = gross if gross > before_wpm else before_wpm
         want_stars = stars_n if stars_n > before_stars else before_stars
         check("meteor_saved",
               back == c["SCR_MAP"]
@@ -1042,19 +1071,39 @@ def check_meteor(disk, lab, c, by_name, check):
             c, c["TITLE_ROW"], c["TITLE_NAME_COL"]), c["MET_NAME_LEN"])
         verdict = peek_chars(mon, cell_addr(c, c["RES_PASS_ROW"], 1),
                              c["RES_AGAIN_LEN"])
+        remain = slot["len"] - slot["pos"]
+        stars_n = mon.peek(lab["sess_stars"])[0]
+        gross = mon.peek(lab["sess_gross"])[0]
+        acc = mon.peek(lab["sess_acc"])[0]
+        errs = mon.peek(lab["les_errors"])[0]
+        typed_n = mon.peek(lab["les_typed"])[0]
+        zone = mon.peek(lab["prog_zone"])[0]
+        bar_wpm, bar_acc, bar_text = target_line(c, zone, stars_n)
+        nxt = peek_chars(
+            mon, cell_addr(c, c["RES_NEXT_ROW"], 1), len(bar_text))
+        gmark = mon.peek(cell_addr(
+            c, c["RES_GROSS_ROW"], c["RES_MARK_COL"]))[0]
+        amark = mon.peek(cell_addr(
+            c, c["RES_ACC_ROW"], c["RES_MARK_COL"]))[0]
+        gink = cell_ink(mon, c, c["RES_GROSS_ROW"], c["RES_MARK_COL"])
+        aink = cell_ink(mon, c, c["RES_ACC_ROW"], c["RES_MARK_COL"])
         check("meteor_fail",
               sid == c["SCR_RESULT"]
               and title == b"METEOR"
               and verdict == b"TRY AGAIN"
               and cell_ink(mon, c, c["RES_PASS_ROW"], 1) == c["LES_BAD"]
-              and mon.peek(lab["sess_stars"])[0] == 0
-              and mon.peek(lab["les_errors"])[0] == 1
-              and mon.peek(lab["les_typed"])[0] == 0,
-              "id=%d title=%r verdict=%r stars=%d err=%d typed=%d" % (
-                  sid, title, verdict,
-                  mon.peek(lab["sess_stars"])[0],
-                  mon.peek(lab["les_errors"])[0],
-                  mon.peek(lab["les_typed"])[0]))
+              and stars_n == 0
+              and errs == remain and typed_n == remain and remain > 0
+              and gross == 0 and acc == 0
+              and nxt == b"NEXT *: 10 WPM AND 90%"
+              and bar_text == nxt
+              and bar_wpm == 10 and bar_acc == 90
+              and gmark == ord("X") and amark == ord("X")
+              and gink == c["LES_BAD"] and aink == c["LES_BAD"],
+              "id=%d title=%r verdict=%r stars=%d err=%d typed=%d "
+              "gross=%d acc=%d next=%r marks=%d,%d ink=%d,%d" % (
+                  sid, title, verdict, stars_n, errs, typed_n,
+                  gross, acc, nxt, gmark, amark, gink, aink))
 
 
 def main():
@@ -1577,17 +1626,18 @@ def main():
                 break
             time.sleep(0.05)
         gross = mon.peek(lab["sess_gross"])[0]
-        net = mon.peek(lab["sess_net"])[0]
         acc = mon.peek(lab["sess_acc"])[0]
         stars_n = mon.peek(lab["sess_stars"])[0]
         errs = mon.peek(lab["les_errors"])[0]
         check("grade_lesson",
               sid == c["SCR_RESULT"]
-              and gross == want["gross"] and net == want["net"]
+              and gross == want["gross"]
               and acc == want["acc"] and stars_n == want["stars"]
-              and errs == 1,
-              "id=%d gross=%d net=%d acc=%d stars=%d err=%d want %s" % (
-                  sid, gross, net, acc, stars_n, errs, want))
+              and errs == 1
+              and mon.peek(lab["sess_net"])[0] == 0,
+              "id=%d gross=%d acc=%d stars=%d err=%d net=%d want %s" % (
+                  sid, gross, acc, stars_n, errs,
+                  mon.peek(lab["sess_net"])[0], want))
         gross_at = peek_chars(
             mon, cell_addr(c, c["RES_GROSS_ROW"], c["RES_NUM_COL"]), 3)
         acc_at = peek_chars(
@@ -1604,15 +1654,34 @@ def main():
             mon.peek(cell_addr(
                 c, c["RES_WORST_ROW"], c["RES_WORST_COL"] + i * 2))[0]
             for i in range(3)]
+        bar_wpm, bar_acc, bar_text = target_line(c, 1, want["stars"])
+        nxt = peek_chars(
+            mon, cell_addr(c, c["RES_NEXT_ROW"], 1), len(bar_text))
+        gmark = mon.peek(cell_addr(
+            c, c["RES_GROSS_ROW"], c["RES_MARK_COL"]))[0]
+        amark = mon.peek(cell_addr(
+            c, c["RES_ACC_ROW"], c["RES_MARK_COL"]))[0]
+        filled = want["stars"]
+        star_want = (
+            [c["STAR_CH"]] * filled + [c["STAR_EMPTY"]] * (3 - filled))
+        ink_want = (
+            [c["COL_STAR"]] * filled + [c["COL_TEXT"]] * (3 - filled))
+        gross_want = ("%3d" % want["gross"]).encode("ascii")
+        acc_want = ("%3d%%" % want["acc"]).encode("ascii")
+        tick = c["CHECK_CH"] if want["gross"] >= bar_wpm else ord("X")
+        atick = c["CHECK_CH"] if want["acc"] >= bar_acc else ord("X")
         check("result_row",
-              gross_at == b" 42" and acc_at == b" 97%"
-              and list(star_g) == [c["STAR_CH"], c["STAR_CH"], c["STAR_EMPTY"]]
-              and star_c == [c["COL_STAR"], c["COL_STAR"], c["COL_TEXT"]]
+              gross_at == gross_want and acc_at == acc_want
+              and list(star_g) == star_want
+              and star_c == ink_want
               and verdict == b"PASSED" and verdict_ink == c["LES_OK"]
-              and worst[0] == ord("f") and worst[1] == 32 and worst[2] == 32,
-              "gross %r acc %r stars %s ink %s verdict %r %d worst %s" % (
+              and worst[0] == ord("f") and worst[1] == 32 and worst[2] == 32
+              and nxt == bar_text
+              and gmark == tick and amark == atick,
+              "gross %r acc %r stars %s ink %s verdict %r %d worst %s "
+              "next %r marks %d %d" % (
                   gross_at, acc_at, list(star_g), star_c, verdict,
-                  verdict_ink, worst))
+                  verdict_ink, worst, nxt, gmark, amark))
         typed_png = os.path.join(shots, "04_typed.png")
         check("shot_typed", shot(mon, typed_png), typed_png)
         tap(mon, lab, by_name["return"])

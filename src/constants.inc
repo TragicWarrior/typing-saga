@@ -318,8 +318,12 @@ LES_BAD         = 2
 LES_AHEAD       = 1
 ; Results rows. Numbers are three columns, space where a leading zero was.
 RES_GROSS_ROW   = 4
-RES_NET_ROW     = 6
-RES_ACC_ROW     = 8
+RES_ACC_ROW     = 6
+RES_NEXT_ROW    = 8
+RES_MARK_COL    = 13
+RES_NEXT_LEN    = 8
+RES_MID_LEN     = 9
+RES_ALL_LEN     = 12
 RES_ERR_ROW     = 10
 RES_STAR_ROW    = 12
 RES_PASS_ROW    = 14
@@ -337,20 +341,57 @@ KEY_ERR_N       = 64
 SESS_KEEP       = 8
 SESS_SIZE       = 5
 
-; Both the net WPM and the accuracy are required. Zone 2 uses zone 1's
-; bar until that is changed. The table repeats zone 1 for zones 3-8.
+; Both gross WPM and accuracy are required. Accuracy is 90 / 95 / 98
+; in every zone. Zones 4-6 hold the bar: those keys are shifts,
+; numbers, and symbols.
 Z1_PASS_WPM     = 10
 Z1_PASS_ACC     = 90
 Z1_STAR2_WPM    = 15
 Z1_STAR2_ACC    = 95
 Z1_STAR3_WPM    = 20
 Z1_STAR3_ACC    = 98
-Z2_PASS_WPM     = 10
+Z2_PASS_WPM     = 12
 Z2_PASS_ACC     = 90
-Z2_STAR2_WPM    = 15
+Z2_STAR2_WPM    = 17
 Z2_STAR2_ACC    = 95
-Z2_STAR3_WPM    = 20
+Z2_STAR3_WPM    = 22
 Z2_STAR3_ACC    = 98
+Z3_PASS_WPM     = 14
+Z3_PASS_ACC     = 90
+Z3_STAR2_WPM    = 19
+Z3_STAR2_ACC    = 95
+Z3_STAR3_WPM    = 24
+Z3_STAR3_ACC    = 98
+Z4_PASS_WPM     = 15
+Z4_PASS_ACC     = 90
+Z4_STAR2_WPM    = 20
+Z4_STAR2_ACC    = 95
+Z4_STAR3_WPM    = 26
+Z4_STAR3_ACC    = 98
+Z5_PASS_WPM     = 15
+Z5_PASS_ACC     = 90
+Z5_STAR2_WPM    = 20
+Z5_STAR2_ACC    = 95
+Z5_STAR3_WPM    = 26
+Z5_STAR3_ACC    = 98
+Z6_PASS_WPM     = 15
+Z6_PASS_ACC     = 90
+Z6_STAR2_WPM    = 20
+Z6_STAR2_ACC    = 95
+Z6_STAR3_WPM    = 26
+Z6_STAR3_ACC    = 98
+Z7_PASS_WPM     = 18
+Z7_PASS_ACC     = 90
+Z7_STAR2_WPM    = 24
+Z7_STAR2_ACC    = 95
+Z7_STAR3_WPM    = 30
+Z7_STAR3_ACC    = 98
+Z8_PASS_WPM     = 20
+Z8_PASS_ACC     = 90
+Z8_STAR2_WPM    = 28
+Z8_STAR2_ACC    = 95
+Z8_STAR3_WPM    = 35
+Z8_STAR3_ACC    = 98
 
 ; Student file v1. One SEQ file per student. The directory is the list:
 ; names ending in .TS. 271 bytes, so the file occupies two 1541 blocks.
@@ -363,7 +404,7 @@ Z2_STAR3_ACC    = 98
 ;   +4   open bits, (1 << zone-1)
 ;   +5   passed[8]
 ;   +13  stars[64]
-;   +77  best net WPM[64]
+;   +77  best gross WPM[64]. v1 layout, no version bump.
 ;   +141 best accuracy[64]
 ;   +205 per-key error totals[64]
 ;   +269 session count, low byte then high byte
@@ -423,7 +464,7 @@ MSG_NOPRN_LEN   = 10
 LAY_PC_LEN      = 15
 LAY_C64_LEN     = 14
 
-; Letter grade of the session's best attempt. Both the net WPM and the
+; Letter grade of the session's best attempt. Both the gross WPM and the
 ; accuracy have to clear the line, same rule as the stars. A miss on
 ; the higher line can still earn the line below.
 GRADE_A_WPM     = 40
@@ -437,7 +478,8 @@ GRADE_D_ACC     = 80
 
 ; Meteor Shower. Words are characters. The state block is the free
 ; RAM above BSS and below the packed load word, and clear_bss wipes it.
-; A city hit is one error and does not count as a typed key (Q15).
+; A city hit counts each untyped letter as typed-and-wrong.
+; Accuracy falls. Gross WPM has no separate penalty.
 MET_BASE        = $07C0
 MET_RUN         = $07C0
 MET_KIND        = $07C1

@@ -1,8 +1,8 @@
 ; Meteor Shower. Included from main.s.
 ;
 ; Words fall as hires letters. The lowest one takes the keys, and the
-; cannon (sprite 1) stands under its first letter. A city hit adds one
-; error and does not add a typed character. The round uses the lesson
+; cannon (sprite 1) stands under its first letter. A city hit counts
+; each untyped letter as typed-and-wrong. The round uses the lesson
 ; grade and the lesson result screen.
 
 .segment "CODE"
@@ -370,10 +370,7 @@ met_fall:
         lda #0
         ldy #W_PHASE
         sta (ptr),y
-        lda les_errors
-        cmp #$ff
-        beq @next
-        inc les_errors          ; Q15: typed count stays put
+        jsr met_city_miss
         jmp @next
 @draw:  jsr met_paint
 @next:  pla
@@ -382,6 +379,43 @@ met_fall:
         cpx #MET_NSLOT
         bne @s
         rts
+
+; met_city_miss: each letter still untyped counts as typed-and-wrong.
+; Accuracy falls. There is no separate WPM penalty. ptr is the slot.
+; find_key and note_error leave ptr alone. The fall loop already has
+; the slot index on the stack, and this routine balances its own.
+met_city_miss:
+        ldy #W_LEN
+        lda (ptr),y
+        ldy #W_POS
+        sec
+        sbc (ptr),y
+        beq @out
+        tax
+@one:   txa
+        pha
+        ldy #W_POS
+        lda (ptr),y
+        clc
+        adc #W_TEXT
+        tay
+        lda (ptr),y
+        pha
+        ldy #W_POS
+        lda (ptr),y
+        clc
+        adc #1
+        ldy #W_POS
+        sta (ptr),y
+        pla
+        jsr find_key
+        sta flash_key
+        jsr note_error
+        pla
+        tax
+        dex
+        bne @one
+@out:   rts
 
 ; met_after: spawn if the sky has room, then end a finished quota.
 met_after:

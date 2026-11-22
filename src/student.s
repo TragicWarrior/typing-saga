@@ -196,7 +196,8 @@ stu_fresh:
 
 ; stu_note: fold this attempt into the file image. Called before the
 ; zone advances, while the map that holds NODE_PASS is still resident.
-; Sessions count the commit, not an abort. Bests keep the higher score.
+; Sessions count the commit, not an abort. Bests keep the higher
+; score. The speed compared here is gross WPM.
 stu_note:
         lda stu_on
         bne @go
@@ -248,7 +249,7 @@ stu_note:
         dey
         lda best_wpm,x
         sta sess_prior,y
-@best:  lda sess_net
+@best:  lda sess_gross
         cmp best_wpm,x
         bcc @acc
         beq @acc
