@@ -1,0 +1,115 @@
+; Typing Saga constants. Every tuneable number lives here.
+;
+; Memory map, VIC bank 2 ($8000-$BFFF).
+;
+; The VIC sees a 16 KB bank. In bank 2 the 4 KB window at $9000 is the
+; character ROM, not RAM, so a font placed at $9000 would be the Commodore
+; ROM (which we do not use) and our bytes would be invisible. Bank 2 is
+; still the right choice: the screen and our 2 KB font both fit in the RAM
+; the VIC can see at $8000-$8FFF, and the loader can live at $C000, clear
+; of the unpacked main program and of the KERNAL.
+;
+;   $0000-$00FF  zero page. Ours is $10-$3F. The exomizer decruncher uses
+;                $9E $9F $A7 $A8 $AE $AF $FD $FE $FF while it runs, which
+;                is after KERNAL LOAD has finished with $AE.
+;   $0400-$04FF  main BSS (the load screen used this, then main owns it)
+;   $0801-       MAIN, unpacked in place. Code, font image, screen image.
+;   $8000-$83FF  free RAM in the VIC bank
+;   $8400-$87E7  screen (1000 bytes)
+;   $87F8-$87FF  sprite pointers, unused in stage 1
+;   $8800-$8FFF  our 256-glyph font (2 KB)
+;   $9000-$9FFF  VIC character ROM (CPU RAM if BASIC is out; not for the VIC)
+;   $C000-       resident loader. Later modules call load_module here.
+;   $D800-$DBE7  colour RAM
+;
+; $DD00 bits 0-1 select the bank as (3 - bits). Bits = 1 is bank 2.
+; $D018 bits 7-4 are the screen, in 1 KB steps. $10 is +$0400.
+; Bits 3-1 are the font, in 2 KB steps (A13-A11). Bit 1 alone is +$0800.
+; $12 selects screen $8400 and font $8800. $18 would select font $A000.
+
+SCREEN          = $8400
+FONT            = $8800
+COLORRAM        = $D800
+MAIN_ENTRY      = $0801
+LOADER          = $C000
+
+; VIC mode. D016_MODE is multicolor (bit 4) and 40 columns (bit 3).
+VIC_BANK_BITS   = $01
+D018_VALUE      = $12
+D016_MODE       = $18
+D011_ON         = $1B
+D011_OFF        = $0B
+RASTER_LINE     = 250
+
+; Palette. BG is $D021 (also multicolor %00). MC1 is $D022 (%01),
+; MC2 is $D023 (%10). Finger ink is the low 3 bits; a multicolor cell
+; ORs in bit 3. Lit cells switch the ink to white and keep bit 3.
+BORDER          = 0
+BG              = 0
+MC1             = 15
+MC2             = 11
+LIT_INK         = 1
+
+; Four fingers, mirrored, plus the thumb. Chosen from colours 0-7 so a
+; hires legend can use the same ink (bit 3 must stay clear on hires).
+; Red, purple, green, yellow step outward from the index finger and
+; stay distinct on a black key. Cyan is only the space bar. Black and
+; white are the background and the "held" ink, so they are not fingers.
+COL_PINKY       = 2
+COL_RING        = 4
+COL_MIDDLE      = 5
+COL_INDEX       = 7
+COL_THUMB       = 3
+
+COL_TITLE       = 7
+COL_STATUS      = 1
+COL_HINT        = 3
+COL_TEXT        = 1
+COL_CURSOR      = 7
+COL_STAGE       = 6
+COL_RULE        = 6
+
+; Screen geometry, 40 by 25.
+TITLE_ROW       = 0
+ART_ROW         = 1
+STATUS_ROW      = 2
+STATUS_COL      = 1
+STATUS_LEN      = 25
+HINT_ROW        = 3
+HINT_COL        = 1
+TEXT_ROW        = 4
+TEXT_COL        = 1
+TEXT_W          = 38
+TEXT_H          = 5
+STAGE_ROW       = 12
+RULE_ROW        = 14
+KB_ROW          = 15
+KEY_W           = 2
+KEY_H           = 2
+ROW_INDENT      = 2
+FKEY_X          = 36
+SPACE_X         = 8
+SPACE_W         = 20
+
+CURSOR_CH       = 18
+DBG_IDLE        = $FF
+
+; Loader bar, on the KERNAL screen at $0400 (ROM font, bank 0).
+BAR_ROW         = 12
+BAR_COL         = 4
+BAR_W           = 32
+MSG_ROW         = 8
+MSG_COL         = 10
+
+; Key actions and queued events. Events sit at $80 so a glyph cannot
+; look like one: hires glyphs are 0-127.
+ACT_DEL         = 1
+ACT_RET         = 2
+ACT_F1          = 4
+EV_DEL          = $81
+EV_RET          = $82
+EV_LAY          = $83
+Q_MASK          = 15
+
+; Module ids for load_module. Stage 1 ships main only.
+MOD_MAIN        = 0

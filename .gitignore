@@ -1,0 +1,11 @@
+build/
+src/gen/
+*.prg
+*.d64
+*.o
+*.lbl
+*.map
+plans/
+tests/
+recordings/
+tools/__pycache__/
