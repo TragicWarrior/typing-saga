@@ -37,10 +37,13 @@ $(GEN)/zone1.bin $(GEN)/zone2.bin &: tools/gen_map.py tools/gen_lessons.py tools
 $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc &: tools/gen_screen.py tools/keys.py tools/glyphs.py tools/consts.py $(SRC)/constants.inc | $(GEN)
 	$(PYTHON) tools/gen_screen.py
 
+$(GEN)/metwords.inc: tools/gen_words.py data/words.txt | $(GEN)
+	$(PYTHON) tools/gen_words.py
+
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/map.s $(SRC)/lesson.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/sprite.bin $(GEN)/traveller.bin $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc | $(BUILD)
+$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/map.s $(SRC)/lesson.s $(SRC)/meteor.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/sprite.bin $(GEN)/traveller.bin $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc $(GEN)/metwords.inc | $(BUILD)
 	$(CA65) --cpu 6502 -g -I $(SRC) -o $@ $(SRC)/main.s
 
 $(BUILD)/zone1.o: $(SRC)/zone.s $(SRC)/constants.inc $(GEN)/zone1.bin map.cfg | $(BUILD)

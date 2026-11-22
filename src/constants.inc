@@ -12,8 +12,9 @@
 ;   $0000-$00FF  zero page. Ours is $10-$3F. The exomizer decruncher uses
 ;                $9E $9F $A7 $A8 $AE $AF $FD $FE $FF while it runs, which
 ;                is after KERNAL LOAD has finished with $AE.
-;   $0400-$07BF  main BSS. clear_bss wipes four pages. $07C0-$07FE stays
-;                free, ahead of the packed load word at $07FF.
+;   $0400-$07BF  main BSS. clear_bss wipes four pages, including the
+;                meteor state at $07C0-$07F2. $07F3-$07FE stays free,
+;                ahead of the packed load word at $07FF.
 ;   $0801-       MAIN, unpacked in place. Code, font image, screen image.
 ;   $6000-$77FF  zone map unpacked by load_module (screen, colour, graph)
 ;   $8000-$83FF  sprite images in the VIC bank
@@ -428,3 +429,55 @@ GRADE_C_WPM     = 20
 GRADE_C_ACC     = 90
 GRADE_D_WPM     = 10
 GRADE_D_ACC     = 80
+
+; Meteor Shower. Words are characters. The state block is the free
+; RAM above BSS and below the packed load word, and clear_bss wipes it.
+; A city hit is one error and does not count as a typed key (Q15).
+MET_BASE        = $07C0
+MET_RUN         = $07C0
+MET_KIND        = $07C1
+MET_SPAWNED     = $07C2
+MET_QUOTA       = $07C3
+MET_EVERY       = $07C4
+MET_MARK        = $07C5
+MET_ACC         = $07C6
+MET_MAX         = $07C7
+MET_INDEX       = $07C8
+MET_SLOTS       = $07C9
+MET_SCRATCH     = $07F4
+MET_WSIZE       = 14
+MET_NSLOT       = 3
+W_ROW           = 0
+W_COL           = 1
+W_LEN           = 2
+W_POS           = 3
+W_PHASE         = 4
+W_BLAST         = 5
+W_BAD           = 6
+W_TEXT          = 7
+PHASE_FALL      = 1
+PHASE_BLAST     = 2
+MET_ROW0        = 3
+MET_DROP        = 4
+MET_CITY        = 21
+MET_CANNON      = 22
+MET_BLAST_N     = 20
+MET_Z1_QUOTA    = 8
+MET_Z2_QUOTA    = 10
+MET_Z1_EVERY    = 36
+MET_Z2_EVERY    = 24
+MET_TITLE_COL   = 13
+MET_TITLE_LEN   = 13
+MET_ZONE_COL    = 33
+MET_HINT_COL    = 10
+MET_HINT_LEN    = 20
+MET_NAME_LEN    = 6
+MET_MC1         = 9
+MET_MC2         = 6
+TILE_GRASS      = 28
+TILE_TREE       = 30
+TILE_ROCK       = 31
+; 13 is green 5 with bit 3 set, so the grass and the tree are multicolor.
+; 15 is yellow 7 with bit 3 set, so the rock is multicolor.
+CITY_GRASS      = 13
+CITY_ROCK       = 15

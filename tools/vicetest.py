@@ -192,9 +192,10 @@ class Monitor:
 class Emulator:
     """x64sc on a private Xvfb display. No window on the desktop."""
 
-    def __init__(self, disk, printer=False):
+    def __init__(self, disk, printer=False, warp=True):
         self.disk = os.path.abspath(disk)
         self.printer = printer
+        self.warp = warp
         self.print_path = os.path.join(ROOT, "build", "print", "device4.txt")
         self.xvfb = None
         self.vice = None
@@ -219,12 +220,14 @@ class Emulator:
         log_path = os.path.join(ROOT, "build", "vice-test.log")
         self.log = open(log_path, "w")
         cmd = ["x64sc", "-ntsc", "+sound", "+confirmonexit",
-               "-warp", "-autostart-warp",
+               "-autostart-warp",
                "-remotemonitor",
                "-remotemonitoraddress", "ip4://127.0.0.1:%d" % PORT,
                "+drive8truedrive", "-virtualdev8", "-iecdevice8",
                "-attach8rw",
                "-autostartprgmode", "1"]
+        if self.warp:
+            cmd.insert(4, "-warp")
         if self.printer:
             # Same device-4 text file play.sh --printer asks VICE for.
             os.makedirs(os.path.dirname(self.print_path), exist_ok=True)
@@ -603,6 +606,452 @@ def check_student_disk(disk, lab, c, by_name, check):
     done = c1541_dir(disk).lower()
     check("dir_recovered",
           '"ada.ts"' in done and '"ada.tn"' not in done, done[-300:])
+
+
+def wait_sid(mon, lab, sid, timeout=15):
+    """Poll until screen_id matches. Returns the last id seen."""
+    deadline = time.time() + timeout
+    got = 0
+    while time.time() < deadline:
+        got = mon.peek(lab["screen_id"])[0]
+        if got == sid:
+            return got
+        time.sleep(0.05)
+    return got
+
+
+def meteor_slot(mon, c, index):
+    base = c["MET_SLOTS"] + index * c["MET_WSIZE"]
+    raw = mon.peek(base, c["MET_WSIZE"])
+    length = raw[c["W_LEN"]]
+    if length > 7:
+        length = 7
+    return {
+        "i": index,
+        "row": raw[c["W_ROW"]],
+        "col": raw[c["W_COL"]],
+        "len": raw[c["W_LEN"]],
+        "pos": raw[c["W_POS"]],
+        "phase": raw[c["W_PHASE"]],
+        "text": bytes(raw[c["W_TEXT"]:c["W_TEXT"] + length]),
+    }
+
+
+def meteor_falling(mon, c):
+    """Lowest falling word, then the left one. None when the sky is empty."""
+    found = None
+    for index in range(c["MET_NSLOT"]):
+        slot = meteor_slot(mon, c, index)
+        if slot["phase"] != c["PHASE_FALL"]:
+            continue
+        if found is None:
+            found = slot
+            continue
+        if slot["row"] > found["row"] or (
+                slot["row"] == found["row"] and slot["col"] < found["col"]):
+            found = slot
+    return found
+
+
+def freeze_meteor(mon, lab, c):
+    """One step needs 255 frames, so peeks between checks do not drop a word."""
+    lo = mon.peek(lab["frames"])[0]
+    mon.poke_many([
+        (c["MET_EVERY"], 255),
+        (c["MET_ACC"], 0),
+        (c["MET_MARK"], lo),
+    ])
+
+
+def force_one_step(mon, lab, c):
+    """Cross the step threshold once. The accumulator saturates at 255,
+    and the step is 255, so one poll moves a word at most one row."""
+    every = mon.peek(c["MET_EVERY"])[0] or 255
+    lo = mon.peek(lab["frames"])[0]
+    mon.poke_many([
+        (c["MET_MARK"], lo),
+        (c["MET_ACC"], (every - 1) & 0xFF),
+    ])
+    wait_frames(mon, lab, 3)
+    freeze_meteor(mon, lab, c)
+
+
+def enter_meteor(mon, lab, c, by_name, game_i, freeze=True):
+    """Return on the game stop. The caller has to be on the map."""
+    if mon.peek(lab["screen_id"])[0] != c["SCR_MAP"]:
+        return False
+    mon.poke_many([(lab["map_node"], game_i)])
+    tap(mon, lab, by_name["return"])
+    got = wait_sid(mon, lab, c["SCR_GAME"], timeout=8)
+    if got != c["SCR_GAME"]:
+        return False
+    if freeze:
+        freeze_meteor(mon, lab, c)
+    return True
+
+
+def type_word(mon, lab, by_name, text, arm_clock=False):
+    last = len(text) - 1
+    for index, ch in enumerate(text):
+        if arm_clock and index == last:
+            mon.poke_many([
+                (lab["dbg_secs"], 10),
+                (lab["dbg_secs"] + 1, 0),
+                (lab["dbg_time"], 1),
+            ])
+        tap(mon, lab, glyph_key(by_name, ch))
+
+
+def check_meteor(disk, lab, c, by_name, check):
+    """Spawn, fall, blast, and a city hit, then one passing round and
+    one failing round. Realtime, so a 36-frame step is not eaten by warp.
+    The student file checks have already finished."""
+    missing = [
+        name for name in ("les_typed", "best_wpm", "prog_stars", "sessions")
+        if name not in lab]
+    if missing:
+        check("meteor_labels", False, " ".join(missing))
+        return
+    z1 = gen_map.build(os.path.join(ROOT, "maps", "zone1.txt"))
+    game_i, game = node_named(z1, gen_map.GAME)
+    slot_i = game["pass"]
+    with Emulator(disk, warp=False) as mon:
+        ready = wait_ready(mon, lab)
+        if ready is not True:
+            check("meteor_boot", False, str(ready))
+            return
+        tap(mon, lab, by_name["return"])
+        tap(mon, lab, by_name["return"])
+        tap(mon, lab, by_name["return"])
+        got = wait_sid(mon, lab, c["SCR_MAP"])
+        if got != c["SCR_MAP"] or mon.peek(lab["prog_zone"])[0] != 1:
+            check("meteor_map", False,
+                  "id=%d zone=%d" % (got, mon.peek(lab["prog_zone"])[0]))
+            return
+        check("meteor_map", True)
+        sessions0 = u16(mon.peek(lab["sessions"], 2))
+
+        if not enter_meteor(mon, lab, c, by_name, game_i):
+            check("meteor_open", False,
+                  "id=%d" % mon.peek(lab["screen_id"])[0])
+            return
+        title = peek_chars(mon, cell_addr(c, 0, c["MET_TITLE_COL"]),
+                           c["MET_TITLE_LEN"])
+        hint = peek_chars(mon, cell_addr(c, 24, c["MET_HINT_COL"]),
+                          c["MET_HINT_LEN"])
+        zone_ch = peek_chars(mon, cell_addr(c, 0, c["MET_ZONE_COL"]), 2)
+        slot = meteor_falling(mon, c)
+        spawned = mon.peek(c["MET_SPAWNED"])[0]
+        grass = mon.peek(c["COLORRAM"] + 21 * 40)[0]
+        tree = mon.peek(cell_addr(c, 21, 3))[0]
+        rock = mon.peek(cell_addr(c, 21, 5))[0]
+        rock_ink = mon.peek(c["COLORRAM"] + 21 * 40 + 5)[0]
+        shown = b""
+        if slot is not None and 0 < slot["len"] <= 7:
+            shown = peek_chars(mon, cell_addr(c, slot["row"], slot["col"]),
+                               slot["len"])
+        check("meteor_spawn",
+              slot is not None
+              and spawned == 1
+              and c["MET_ROW0"] <= slot["row"] < c["MET_CITY"]
+              and 3 <= slot["len"] <= 5
+              and shown == slot["text"]
+              and title == b"METEOR SHOWER"
+              and hint == b"TYPE THE LOWEST WORD"
+              and zone_ch == b"Z1"
+              and vic_color(mon, 0xD021) == 0
+              and vic_color(mon, 0xD022) == c["MET_MC1"]
+              and vic_color(mon, 0xD023) == c["MET_MC2"]
+              and cell_ink(mon, c, 0, c["MET_TITLE_COL"]) == c["COL_TEXT"]
+              and (grass & 15) == c["CITY_GRASS"]
+              and tree == c["TILE_TREE"]
+              and rock == c["TILE_ROCK"]
+              and (rock_ink & 15) == c["CITY_ROCK"],
+              "spawned=%d slot=%s shown=%r title=%r hint=%r zone=%r "
+              "bg=%d mc=%d,%d grass=%d tree=%d rock=%d ink=%d" % (
+                  spawned, slot, shown, title, hint, zone_ch,
+                  vic_color(mon, 0xD021), vic_color(mon, 0xD022),
+                  vic_color(mon, 0xD023), grass, tree, rock, rock_ink))
+        if slot is None:
+            return
+        cannon_x = slot["col"] * 8 + c["SPRITE_X0"]
+        cannon_y = c["MET_CANNON"] * 8 + c["SPRITE_Y0"]
+        check("meteor_cannon",
+              mon.peek(0xD002)[0] == (cannon_x & 255)
+              and mon.peek(0xD003)[0] == (cannon_y & 255)
+              and (mon.peek(0xD010)[0] & 2) == (2 if cannon_x >= 256 else 0)
+              and vic_color(mon, 0xD028) == c["COL_TRAV"]
+              and (mon.peek(0xD015)[0] & 2) == 2,
+              "sprite %d,%d want %d,%d d015=%02x d028=%02x" % (
+                  mon.peek(0xD002)[0], mon.peek(0xD003)[0],
+                  cannon_x & 255, cannon_y & 255,
+                  mon.peek(0xD015)[0], mon.peek(0xD028)[0]))
+
+        row0 = slot["row"]
+        col0 = slot["col"]
+        word = slot["text"]
+        force_one_step(mon, lab, c)
+        nxt = meteor_slot(mon, c, slot["i"])
+        old = peek_chars(mon, cell_addr(c, row0, col0), len(word))
+        moved = peek_chars(mon, cell_addr(c, nxt["row"], nxt["col"]),
+                           len(word))
+        check("meteor_fall",
+              nxt["phase"] == c["PHASE_FALL"]
+              and nxt["row"] == row0 + 1
+              and nxt["text"] == word
+              and old == b" " * len(word)
+              and moved == word,
+              "row %d -> %d phase=%d old=%r moved=%r" % (
+                  row0, nxt["row"], nxt["phase"], old, moved))
+
+        typed0 = mon.peek(lab["les_typed"])[0]
+        err0 = mon.peek(lab["les_errors"])[0]
+        spawned0 = mon.peek(c["MET_SPAWNED"])[0]
+        mon.poke_many([(c["MET_SLOTS"] + slot["i"] * c["MET_WSIZE"]
+                        + c["W_ROW"], 20)])
+        force_one_step(mon, lab, c)
+        # The hit clears the word, then the same step spawns the next one
+        # because the quota is not finished. The slot is in use again.
+        nxt = meteor_falling(mon, c)
+        check("meteor_city",
+              mon.peek(lab["les_errors"])[0] == err0 + 1
+              and mon.peek(lab["les_typed"])[0] == typed0
+              and typed0 == 0 and err0 == 0
+              and mon.peek(c["MET_SPAWNED"])[0] == spawned0 + 1
+              and nxt is not None
+              and nxt["row"] <= c["MET_ROW0"] + 1,
+              "err %d -> %d typed %d -> %d spawned %d -> %d row=%s" % (
+                  err0, mon.peek(lab["les_errors"])[0],
+                  typed0, mon.peek(lab["les_typed"])[0],
+                  spawned0, mon.peek(c["MET_SPAWNED"])[0],
+                  None if nxt is None else nxt["row"]))
+
+        tap(mon, lab, by_name["stop"])
+        back = wait_sid(mon, lab, c["SCR_MAP"], timeout=8)
+        check("meteor_abort",
+              back == c["SCR_MAP"]
+              and u16(mon.peek(lab["sessions"], 2)) == sessions0
+              and mon.peek(c["MET_RUN"])[0] == 0
+              and mon.peek(c["MET_KIND"])[0] == 0,
+              "id=%d sess=%d run=%d kind=%d" % (
+                  back, u16(mon.peek(lab["sessions"], 2)),
+                  mon.peek(c["MET_RUN"])[0], mon.peek(c["MET_KIND"])[0]))
+
+        if not enter_meteor(mon, lab, c, by_name, game_i):
+            check("meteor_blast", False, "did not re-enter")
+            return
+        slot = meteor_falling(mon, c)
+        if slot is None:
+            check("meteor_blast", False, "no word")
+            return
+        text = slot["text"].decode("latin1")
+        if len(text) > 1:
+            type_word(mon, lab, by_name, text[:-1])
+        key = glyph_key(by_name, text[-1])
+        mon.poke_many([
+            (lab["dbg_col"], key["col"]),
+            (lab["dbg_shift"], 0),
+            (lab["dbg_row"], key["row"]),
+        ])
+        deadline = time.time() + 3
+        phase = 0
+        while time.time() < deadline:
+            phase = mon.peek(
+                c["MET_SLOTS"] + slot["i"] * c["MET_WSIZE"] + c["W_PHASE"])[0]
+            if phase == c["PHASE_BLAST"]:
+                break
+        stars = peek_chars(mon, cell_addr(c, slot["row"], slot["col"]),
+                           len(text))
+        inks = [
+            cell_ink(mon, c, slot["row"], slot["col"] + i)
+            for i in range(len(text))]
+        mon.poke_many([(lab["dbg_row"], 0xFF), (lab["dbg_shift"], 0)])
+        wait_frames(mon, lab, 2)
+        check("meteor_blast",
+              phase == c["PHASE_BLAST"]
+              and stars == bytes([c["STAR_CH"]]) * len(text)
+              and inks == [c["COL_STAR"]] * len(text),
+              "phase=%d stars=%r inks=%s word=%r" % (
+                  phase, stars, inks, text))
+        tap(mon, lab, by_name["stop"])
+        if wait_sid(mon, lab, c["SCR_MAP"], timeout=8) != c["SCR_MAP"]:
+            check("meteor_z2", False, "abort did not reach the map")
+            return
+
+        mon.poke_many([(lab["prog_zone"], 2)])
+        if not enter_meteor(mon, lab, c, by_name, game_i):
+            check("meteor_z2", False,
+                  "id=%d" % mon.peek(lab["screen_id"])[0])
+            mon.poke_many([(lab["prog_zone"], 1)])
+            return
+        quota = mon.peek(c["MET_QUOTA"])[0]
+        limit = mon.peek(c["MET_MAX"])[0]
+        # One forced row at a time. every=1 would spend a whole poll
+        # walking the sky, and the stop key would sit in the queue.
+        spawned = mon.peek(c["MET_SPAWNED"])[0]
+        alive = 0
+        for _ in range(6):
+            force_one_step(mon, lab, c)
+            alive = 0
+            for index in range(c["MET_NSLOT"]):
+                phase = mon.peek(
+                    c["MET_SLOTS"] + index * c["MET_WSIZE"]
+                    + c["W_PHASE"])[0]
+                if phase != 0:
+                    alive += 1
+            spawned = mon.peek(c["MET_SPAWNED"])[0]
+            if spawned >= 2 and alive >= 2:
+                break
+        tap(mon, lab, by_name["stop"])
+        back = wait_sid(mon, lab, c["SCR_MAP"], timeout=8)
+        mon.poke_many([(lab["prog_zone"], 1)])
+        check("meteor_z2",
+              quota == c["MET_Z2_QUOTA"]
+              and limit == 2
+              and spawned >= 2
+              and alive >= 2
+              and back == c["SCR_MAP"]
+              and mon.peek(lab["prog_zone"])[0] == 1,
+              "quota=%d max=%d spawned=%d alive=%d id=%d zone=%d" % (
+                  quota, limit, spawned, alive, back,
+                  mon.peek(lab["prog_zone"])[0]))
+
+        before_wpm = mon.peek(lab["best_wpm"] + slot_i)[0]
+        before_stars = mon.peek(lab["prog_stars"] + slot_i)[0]
+        if not enter_meteor(mon, lab, c, by_name, game_i):
+            check("meteor_pass", False, "did not enter")
+            return
+        quota = c["MET_Z1_QUOTA"]
+        problem = ""
+        misses = 0
+        deadline = time.time() + 90
+        while not problem:
+            if time.time() > deadline:
+                problem = "timeout spawned=%d id=%d" % (
+                    mon.peek(c["MET_SPAWNED"])[0],
+                    mon.peek(lab["screen_id"])[0])
+                break
+            if mon.peek(lab["screen_id"])[0] == c["SCR_RESULT"]:
+                break
+            slot = meteor_falling(mon, c)
+            if slot is None:
+                # Stars are not a falling word. A few frames finish a
+                # counter that was poked to 1. Four misses is a stuck blast.
+                misses += 1
+                if misses > 4:
+                    phases = [
+                        meteor_slot(mon, c, i)["phase"]
+                        for i in range(c["MET_NSLOT"])]
+                    problem = "no word phases=%s spawned=%d id=%d" % (
+                        phases, mon.peek(c["MET_SPAWNED"])[0],
+                        mon.peek(lab["screen_id"])[0])
+                    break
+                wait_frames(mon, lab, 3)
+                continue
+            misses = 0
+            # Hold the word still while the keys go in. The blast is
+            # then cut to one frame and one step spawns or grades, so
+            # the round does not wait out a 36-frame fall per word.
+            freeze_meteor(mon, lab, c)
+            slot = meteor_falling(mon, c)
+            if slot is None:
+                continue
+            text = slot["text"].decode("latin1")
+            seen = mon.peek(c["MET_SPAWNED"])[0]
+            base = c["MET_SLOTS"] + slot["i"] * c["MET_WSIZE"]
+            type_word(mon, lab, by_name, text, arm_clock=(seen >= quota))
+            # The last tap already lets frames run, so a 20-frame blast
+            # can finish before this peek. Phase 0 with the cursor past
+            # the word is that case. A still-falling word was not typed.
+            phase = mon.peek(base + c["W_PHASE"])[0]
+            pos = mon.peek(base + c["W_POS"])[0]
+            if phase == c["PHASE_FALL"] or pos < slot["len"]:
+                problem = "not blast %r phase=%d pos=%d spawned=%d" % (
+                    text, phase, pos, seen)
+                break
+            if phase == c["PHASE_BLAST"]:
+                lo = mon.peek(lab["frames"])[0]
+                mon.poke_many([
+                    (base + c["W_BLAST"], 1),
+                    (c["MET_EVERY"], 255),
+                    (c["MET_ACC"], 0),
+                    (c["MET_MARK"], lo),
+                ])
+                wait_frames(mon, lab, 3)
+            force_one_step(mon, lab, c)
+            if mon.peek(lab["screen_id"])[0] == c["SCR_RESULT"]:
+                break
+            spawned = mon.peek(c["MET_SPAWNED"])[0]
+            if spawned == seen and meteor_falling(mon, c) is None:
+                problem = "no spawn after %r spawned=%d" % (text, spawned)
+                break
+        if problem:
+            check("meteor_pass", False, problem)
+            return
+        title = peek_chars(mon, cell_addr(
+            c, c["TITLE_ROW"], c["TITLE_NAME_COL"]), c["MET_NAME_LEN"])
+        verdict = peek_chars(mon, cell_addr(c, c["RES_PASS_ROW"], 1),
+                             c["RES_PASS_LEN"])
+        net = mon.peek(lab["sess_net"])[0]
+        acc = mon.peek(lab["sess_acc"])[0]
+        stars_n = mon.peek(lab["sess_stars"])[0]
+        errs = mon.peek(lab["les_errors"])[0]
+        check("meteor_pass",
+              title == b"METEOR"
+              and verdict == b"PASSED"
+              and cell_ink(mon, c, c["RES_PASS_ROW"], 1) == c["LES_OK"]
+              and errs == 0 and acc == 100 and net >= 10 and stars_n >= 1,
+              "title=%r verdict=%r net=%d acc=%d stars=%d err=%d" % (
+                  title, verdict, net, acc, stars_n, errs))
+        tap(mon, lab, by_name["return"])
+        back = wait_sid(mon, lab, c["SCR_MAP"])
+        after_wpm = mon.peek(lab["best_wpm"] + slot_i)[0]
+        after_stars = mon.peek(lab["prog_stars"] + slot_i)[0]
+        want_wpm = net if net > before_wpm else before_wpm
+        want_stars = stars_n if stars_n > before_stars else before_stars
+        check("meteor_saved",
+              back == c["SCR_MAP"]
+              and mon.peek(lab["prog_zone"])[0] == 1
+              and after_wpm == want_wpm
+              and after_stars == want_stars
+              and u16(mon.peek(lab["sessions"], 2)) == sessions0 + 1,
+              "id=%d zone=%d wpm %d -> %d (want %d) stars %d -> %d "
+              "(want %d) sess=%d" % (
+                  back, mon.peek(lab["prog_zone"])[0],
+                  before_wpm, after_wpm, want_wpm,
+                  before_stars, after_stars, want_stars,
+                  u16(mon.peek(lab["sessions"], 2))))
+
+        if not enter_meteor(mon, lab, c, by_name, game_i):
+            check("meteor_fail", False, "did not enter")
+            return
+        slot = meteor_falling(mon, c)
+        if slot is None:
+            check("meteor_fail", False, "no word")
+            return
+        mon.poke_many([
+            (c["MET_QUOTA"], 1),
+            (c["MET_SLOTS"] + slot["i"] * c["MET_WSIZE"] + c["W_ROW"], 20),
+        ])
+        force_one_step(mon, lab, c)
+        sid = wait_sid(mon, lab, c["SCR_RESULT"], timeout=5)
+        title = peek_chars(mon, cell_addr(
+            c, c["TITLE_ROW"], c["TITLE_NAME_COL"]), c["MET_NAME_LEN"])
+        verdict = peek_chars(mon, cell_addr(c, c["RES_PASS_ROW"], 1),
+                             c["RES_AGAIN_LEN"])
+        check("meteor_fail",
+              sid == c["SCR_RESULT"]
+              and title == b"METEOR"
+              and verdict == b"TRY AGAIN"
+              and cell_ink(mon, c, c["RES_PASS_ROW"], 1) == c["LES_BAD"]
+              and mon.peek(lab["sess_stars"])[0] == 0
+              and mon.peek(lab["les_errors"])[0] == 1
+              and mon.peek(lab["les_typed"])[0] == 0,
+              "id=%d title=%r verdict=%r stars=%d err=%d typed=%d" % (
+                  sid, title, verdict,
+                  mon.peek(lab["sess_stars"])[0],
+                  mon.peek(lab["les_errors"])[0],
+                  mon.peek(lab["les_typed"])[0]))
 
 
 def main():
@@ -1188,6 +1637,9 @@ def main():
     if not fails:
         time.sleep(0.5)
         check_student_disk(disk, lab, c, by_name, check)
+    if not fails:
+        time.sleep(0.5)
+        check_meteor(disk, lab, c, by_name, check)
     return 1 if fails else 0
 
 

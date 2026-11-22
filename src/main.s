@@ -133,6 +133,7 @@ main_loop:
         jsr poll_walk
         jsr poll_pass
         jsr poll_lesson
+        jsr poll_meteor
         lda q_r
         cmp q_w
         beq main_loop
@@ -156,8 +157,11 @@ handle_event:
         cpx #SCR_LESSON
         beq @lesson
         cpx #SCR_NAME
-        bne @nav
+        bne @game
         jmp name_event
+@game:  cpx #SCR_GAME
+        bne @nav
+        jmp meteor_event
 @nav:   jmp nav_event
 @type:  cmp #EV_BACK
         bne @keys
@@ -198,6 +202,7 @@ clear_bss:
 .include "lesson.s"
 .include "student.s"
 .include "print.s"
+.include "meteor.s"
 
 .segment "RODATA"
 

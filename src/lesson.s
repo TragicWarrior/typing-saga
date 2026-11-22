@@ -1203,7 +1203,18 @@ show_result:
         jsr clear_display
         lda #0
         sta menu_count
-        lda sess_stop
+        ; A meteor round stores the pass index in sess_stop. That index
+        ; is not zero, so the lesson title would be wrong. MET_KIND
+        ; selects the mode name instead. show_map clears it afterwards.
+        lda MET_KIND
+        beq @stop
+        lda #<met_name
+        sta ptr
+        lda #>met_name
+        sta ptr + 1
+        lda #MET_NAME_LEN
+        jmp @tlen
+@stop:  lda sess_stop
         beq @gate
         clc
         adc #$30
@@ -1212,17 +1223,18 @@ show_result:
         sta ptr
         lda #>lesson_title
         sta ptr + 1
-        jmp @title
+        lda #LESSON_TITLE_LEN
+        jmp @tlen
 @gate:  lda #<gate_title
         sta ptr
         lda #>gate_title
         sta ptr + 1
+        lda #LESSON_TITLE_LEN
+@tlen:  sta draw_len
 @title: lda #TITLE_ROW
         sta draw_row
         lda #TITLE_NAME_COL
         sta draw_col
-        lda #LESSON_TITLE_LEN
-        sta draw_len
         lda #COL_TITLE
         sta draw_ink
         lda #0

@@ -81,9 +81,13 @@ restore_vic:
         rts
 
 ; show_map: copy the resident image, then locks, stars, and the sprite.
+; MET_KIND is cleared here, after a meteor result has already been titled,
+; so the next lesson result is not titled METEOR.
 show_map:
         lda #0
         sta walk_on
+        sta MET_RUN
+        sta MET_KIND
         jsr apply_palette
         jsr copy_map
         jsr resolve_node
@@ -814,31 +818,9 @@ show_gate:
         jsr lesson_open
         jmp flush_queue
 
-; show_game: placeholder. Nothing is marked passed.
+; show_game: Meteor Shower. Passing it uses the lesson result screen.
 show_game:
-        lda #0
-        sta walk_on
-        jsr trav_off
-        jsr plain_palette
-        jsr clear_display
-        lda #<soon_msg
-        sta ptr
-        lda #>soon_msg
-        sta ptr + 1
-        lda #SOON_ROW
-        sta draw_row
-        lda #SOON_COL
-        sta draw_col
-        lda #SOON_LEN
-        sta draw_len
-        lda #COL_TITLE
-        sta draw_ink
-        lda #0
-        sta draw_rev
-        jsr draw_text
-        lda #SCR_GAME
-        sta screen_id
-        jmp flush_queue
+        jmp meteor_open
 
 ; show_tunnel: zones that are open and have a map file. The menu
 ; widget draws them. Picking one loads that map at its start.
