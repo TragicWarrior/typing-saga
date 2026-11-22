@@ -275,73 +275,56 @@ def _groups(grid, ch):
     return groups
 
 
-# One drawing per group shape, so a repeated boulder shares glyphs.
-# Body c, outline k, upper-left highlight w, detached shade under it.
+# White stone ($D023), black outline, black dither on the lower
+# right, moss (c) in the cell's own colour. One stone, or a big
+# stone beside a smaller one. A repeated shape shares glyphs.
 _BOULDER = {
     ((0, 0),): _art("""
-...kk...
-..kwck..
-.kcccck.
-kcccccck
-kcccccck
-kckcccck
-kcccccck
-kcccccck
-kcccccck
-.kcccck.
-..kkkk..
 ........
-..k..k..
+........
+........
+........
+........
+..kkkk..
+.kwwwwk.
+kwwwwwwk
+kwcwwwkk
+kccwwkwk
+kwwwkwkk
+kwwkwkwk
 .kkkkkk.
+........
 ........
 ........
 """, 8, 16),
     ((0, 0), (1, 0)): _art("""
 ................
-......kkkk......
-....kwccccck....
-...kccccccccccck
-..kccccccccccck.
-.kccccccccccccck
-kcccccccccccccck
-kccwccccccccccck
-kccccckcccccccck
-kcccccccccccccck
-.kccccccccccccck
-..kccccccccccck.
-....kkkkkkkkkk..
 ................
-....kkk..kkk....
-...kkkkkkkkkk...
+................
+................
+................
+..kkkk..........
+.kwwwwk.........
+kwwwwwwk..kk....
+kwcwwwkk.kwwk...
+kccwwkwk.kcwk...
+kwwwkwkkkwwwkk..
+kwwkwkwkkwkwkk..
+.kkkkkk..kkkk...
+................
+................
+................
 """, 16, 16),
-    ((0, 0), (1, 0), (2, 0)): _art("""
-........................
-........kkkkkkkk........
-.....kwccccccccccck.....
-....kcccccccccccccccck..
-...kccccccccccccccccccck
-..kcccccccccccccccccccck
-.kccccccccccccccccccccck
-kccwccccccccccccccccccck
-kccccccccckcccccccccccck
-kcccccccccccccccccccccck
-.kccccccccccccccccccccck
-..kcccccccccccccccccccck
-...kccccccccccccccccccck
-.....kkkkkkkkkkkkkkk....
-........................
-......kkk........kkk....
-""", 24, 16),
 }
 
 
 def boulder_tiles(cells):
-    """Rounded boulder for a 1-, 2-, or 3-metatile group of T.
+    """One stone, or a big stone beside a small one.
 
-    The picture is split back across the group's own cells, so an
-    L would not paint the neighbours. Identical shapes share glyphs.
+    The picture is split back across the group's own cells. A long
+    oval is not a shape we draw.
     """
-    if len(cells) > 3:
+    if len(cells) > 2:
         raise SystemExit("boulder is %d metatiles" % len(cells))
     minx = min(p[0] for p in cells)
     miny = min(p[1] for p in cells)
@@ -943,7 +926,9 @@ def render(px, ccol, regs, texts, sprite=None, sprite_pos=None, scale=2):
                         # Reverse: ink everywhere except the letter.
                         p[cx * 8 + x, cy * 8 + y] = bg if on else PAL[ink]
                 continue
-            own = PAL[ccol[cy][cx]]
+            # Own colour is the low 3 bits, the same as the VIC.
+            # Palette entries 8-15 are not a multicolor ink.
+            own = PAL[ccol[cy][cx] & 7]
             for y in range(8):
                 for x in range(4):
                     s = px[cy * 8 + y][cx * 4 + x]
@@ -1080,6 +1065,7 @@ def render_packed(screen, color, charset, regs, sprite=None, sprite_pos=None, sc
             ink = color[off] & 15
             block = charset[code * 8:code * 8 + 8]
             if ink & 8:
+                # Bit 3 selects multicolor. The ink is only 0-7.
                 own = PAL[ink & 7]
                 for y in range(8):
                     byte = block[y]

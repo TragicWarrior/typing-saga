@@ -273,12 +273,10 @@ SPR_MC1         = 0
 SPR_MC2         = 10
 COL_TRAV        = 7
 COL_TRAV_MAP    = 14
-; Locked panels. 11 is 11|8: bit 3 stays set, so the cell stays
-; multicolor, and the ink is the low 3 bits (colour 3, cyan).
-; Palette grey 11 cannot be a multicolor ink. Black (0|8) matched
-; $D022, so the frame disappeared into the fill. The gate is not
-; painted with this; its art colour stays put.
-COL_LOCKED      = 11
+; Locked panels. A multicolor cell's own colour is only 0-7, so
+; grey is impossible and 11 would show as cyan. Black (0|8) keeps
+; the white number readable. The gate is not painted with this.
+COL_LOCKED      = 8
 COL_OPEN        = 10
 COL_STAR        = 7
 COL_PASSED      = 14

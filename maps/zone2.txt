@@ -1,6 +1,8 @@
 # Top Ridge. Own layout. $D021 is light grey so the black outlines read.
-# Pines are B, boulders are T (groups of 1, 2, or 3), peaks are H.
-# The gate is a tower (X). A one-cell stream on the right runs into the lake.
+# Pines are B, in clusters of 3-6 with open ground between them.
+# Boulders are T: one stone, or a big stone beside a small one.
+# The stone is $D023. Moss is the cell colour (green 5).
+# Peaks are H. The gate is a tower (X). A stream on the right runs into the lake.
 # Road, stops, and the gate stay on the same cells as the first ridge.
 name TOP RIDGE
 d021 15
@@ -10,7 +12,7 @@ style ridge
 col ground 0
 col tuft 5
 col bush 5
-col tree 2
+col tree 5
 col flowers 2
 col hill 2
 col water 6
@@ -22,14 +24,14 @@ col start 2
 col game 4
 col passed 6
 layout
-BBTTTBB.BB.HHBBHHBB
-..U==S===1.HHBBHHBW
-BBB.B.TT.=BB.BB.BBW
-B.BB.B...=..B..TTTW
-BBB.BB...2====G.WWW
-BBBB.BB.BB.BB.=.WWW
-BBB.BB.BB.BBBB=.WWW
-.HH.BB..4=====3.BBB
-THH.BB.B=BB.BB..TTT
-BBBXX===5BB.BB.BBBB
-BBBXXBBBT.BB.BBBBBB
+..BBB......HH..HH..
+..U==S===1.HH..HH.W
+.....BBB.=........W
+..BBB....=.....TT.W
+..BBB....2====G.WWW
+.......BBB....=.WWW
+BBB...........=.WWW
+.HHBBBB.4=====3....
+THH.....=..........
+...XX===5.BBB......
+...XX..............
