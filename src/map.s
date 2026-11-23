@@ -33,7 +33,9 @@ st_test:
 st_lesson:
         .byte "LESSON "
 st_play:
-        .byte "   RETURN = PLAY"
+        .byte " RETURN=PLAY"
+st_quit:
+        .byte "Q=QUIT"
 
 .segment "CODE"
 
@@ -55,6 +57,19 @@ leave_map:
         jsr show_menu
         jmp disk_msg
 
+; quit_map: Q. Save the student, then the title, so the next person
+; can pick themselves. It does not reset to BASIC.
+quit_map:
+        lda #0
+        sta walk_on
+        lda map_node
+        sta prog_node
+        jsr trav_off
+        jsr map_font_off
+        jsr stu_save
+        jsr show_title
+        jmp disk_msg
+
 ; load_zone: unpack prog_zone if that file is not already resident.
 ; The raster IRQ is off across KERNAL LOAD. The scan writes $DC00,
 ; which the serial bus also uses. $C003 is the loader's jump slot.
@@ -69,8 +84,12 @@ load_zone:
         lda #0
         sta $d01a
         sei
+        jsr disk_show
         ldx prog_zone
         jsr LOAD_MODULE
+        ; load_module ends with cli. The raster enable is still off,
+        ; and the second file should see the same quiet bus.
+        sei
         ; The charset is its own module and unpacks at $A000.
         lda prog_zone
         cmp #1
@@ -79,6 +98,8 @@ load_zone:
         bne @loadc
 @chr2:  ldx #MOD_CHR2
 @loadc: jsr LOAD_MODULE
+        sei
+        jsr disk_hide
         jsr restore_vic
         lda prog_zone
         sta zone_loaded
@@ -521,8 +542,11 @@ map_event:
         bne @back
         jmp map_click
 @back:  cmp #EV_BACK
-        bne @drop
+        bne @quit
         jmp leave_map
+@quit:  cmp #EV_QUIT
+        bne @drop
+        jmp quit_map
 @drop:  rts
 
 ; map_dir: A is DIR_*. One edge, if that neighbour is open.
@@ -867,7 +891,8 @@ map_status:
         lda #<st_start
         ldx #>st_start
         ldy #5
-        jmp bar_put
+        jsr bar_put
+        jmp bar_quit
 @tun:   cmp #NT_TUNNEL
         bne @game
         lda #2
@@ -875,7 +900,8 @@ map_status:
         lda #<st_tunnel
         ldx #>st_tunnel
         ldy #6
-        jmp bar_put
+        jsr bar_put
+        jmp bar_quit
 @game:  cmp #NT_GAME
         bne @gate
         lda #2
@@ -883,10 +909,12 @@ map_status:
         lda #<st_game
         ldx #>st_game
         ldy #4
-        jmp bar_put
+        jsr bar_put
+        jmp bar_quit
 @gate:  cmp #NT_GATE
         bne @les
-        ; Open says TEST plus RETURN = PLAY. Locked says TEST alone.
+        ; Open says TEST plus RETURN=PLAY. Locked says TEST alone.
+        ; Both say Q=QUIT.
         jsr node_open
         lda #0
         bcc @gshut
@@ -904,9 +932,9 @@ map_status:
         sta draw_col
         lda #<st_play
         ldx #>st_play
-        ldy #16
-        jmp bar_put
-@gout:  rts
+        ldy #ST_PLAY_LEN
+        jsr bar_put
+@gout:  jmp bar_quit
 @les:   jmp bar_lesson
 
 ; bar_put: A/X point at the string, Y is the length. draw_col is set.
@@ -921,6 +949,15 @@ bar_put:
         sta draw_ink
         sta draw_rev
         jmp draw_text
+
+; bar_quit: "Q=QUIT" at the right of every status bar.
+bar_quit:
+        lda #ST_QUIT_COL
+        sta draw_col
+        lda #<st_quit
+        ldx #>st_quit
+        ldy #ST_QUIT_LEN
+        jmp bar_put
 
 ; bar_clear: cols 1-38 of the status row, space on black.
 bar_clear:
@@ -1027,14 +1064,14 @@ bar_lesson:
         cmp #3
         bne @star
         lda bar_open
-        beq @out
+        beq @quit
         lda #16
         sta draw_col
         lda #<st_play
         ldx #>st_play
-        ldy #16
-        jmp bar_put
-@out:   rts
+        ldy #ST_PLAY_LEN
+        jsr bar_put
+@quit:  jmp bar_quit
 
 ; enter_node: the stop the traveller is standing on.
 enter_node:

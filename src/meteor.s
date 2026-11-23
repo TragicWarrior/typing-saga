@@ -52,11 +52,9 @@ meteor_open:
         sta MET_MARK
         lda #1
         sta MET_KIND
-        sta MET_RUN
-        jsr met_spawn
-        jsr met_cannon
         lda #SCR_GAME
         sta screen_id
+        jsr ready_prompt
         jmp flush_queue
 
 ; meteor_abort: BACK. The stop is not passed and nothing is saved.
@@ -68,20 +66,33 @@ meteor_abort:
         jmp show_map
 
 ; meteor_event: A is the event. Glyphs type the active word.
+; SPACE leaves READY. That space is not typed, and the clock still
+; waits for the first letter. Nothing falls before then.
 meteor_event:
         cmp #EV_BACK
         bne @key
         jmp meteor_abort
 @key:   cmp #$80
         bcs @out
-        pha
-        lda MET_RUN
-        beq @drop
+        ldx MET_RUN
+        bne @type
+        cmp #32                 ; space screen code
+        bne @out
+        jmp met_begin
+@type:  pha
         jsr tod_start
         pla
         jmp met_type
-@drop:  pla
 @out:   rts
+
+; met_begin: the first word appears. The clock stays off.
+met_begin:
+        lda #1
+        sta MET_RUN
+        jsr met_spawn
+        jsr met_cannon
+        lda #HUD_ROW
+        jmp blank_row
 
 ; poll_meteor: fall, blast timers, and the HUD. A finished quota ends
 ; on the lesson result screen.
@@ -207,7 +218,7 @@ met_screen:
         sta draw_ink
         jsr draw_text
         lda #MET_BACK_ROW
-        jmp draw_back_row
+        jmp draw_stop_row
 
 ; met_city: row 21 is rock and trees on grass. Row 22 is grass.
 met_city:

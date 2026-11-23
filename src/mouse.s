@@ -317,6 +317,26 @@ copy_trav:
         iny
         dex
         bne @b
+        jmp copy_flop
+
+; copy_flop: the hires disk, 64 bytes, into sprite slot 3.
+; Sprite 2 stays off until a disk access.
+copy_flop:
+        lda #<floppy_bin
+        sta ptr
+        lda #>floppy_bin
+        sta ptr + 1
+        lda #<FLOP_DATA
+        sta cptr
+        lda #>FLOP_DATA
+        sta cptr + 1
+        ldx #64
+        ldy #0
+@b:     lda (ptr),y
+        sta (cptr),y
+        iny
+        dex
+        bne @b
         rts
 
 init_pointer:

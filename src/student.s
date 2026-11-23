@@ -32,6 +32,8 @@ pend_on:        .res 1
 cmd_len:        .res 1
 scan_n:         .res 1
 dos_dig:        .res 1
+flop_hold:      .res 1          ; test: leave sprite 2 on after the access
+flop_seen:      .res 1          ; latched when the icon was shown
 
 .segment "RODATA"
 
@@ -68,8 +70,9 @@ iec_off:
         rts
 
 ; iec_on: KERNAL LOAD and OPEN rewrite the VIC bank. Put it back,
-; then let the raster IRQ run again.
+; then let the raster IRQ run again. The floppy goes away with it.
 iec_on:
+        jsr disk_hide
         jsr restore_vic
         lda #$ff
         sta $d019
@@ -88,6 +91,72 @@ iec_close:
         lda #LFN_CMD
         jsr CLOSE
         rts
+
+; disk_show: sprite 2 on, bottom right, before the first byte.
+; Hires, so the traveller's multicolor registers are left alone.
+disk_show:
+        lda #1
+        sta FLOP_FLAG
+        sta flop_seen
+        lda #0
+        sta FLOP_COUNT
+        lda $d01c
+        and #$fb                ; clear (1 << 2), hires floppy
+        sta $d01c
+        lda #COL_FLOP
+        sta $d029
+        lda #FLOP_SLOT
+        sta SCREEN + $03FA
+        lda #<FLOP_X
+        sta $d004
+        lda #FLOP_Y
+        sta $d005
+        lda $d010
+        ora #(1 << 2)           ; 4, sprite 2 X bit 8
+        sta $d010
+        lda $d015
+        ora #(1 << 2)           ; 4, sprite 2 on
+        sta $d015
+        rts
+
+; disk_hide: sprite 2 off. flop_hold leaves it on so a test can see it.
+disk_hide:
+        lda #0
+        sta FLOP_FLAG
+        lda flop_hold
+        bne @stay
+        lda $d015
+        and #$fb                ; clear (1 << 2)
+        sta $d015
+        rts
+@stay:  lda $d015
+        ora #(1 << 2)           ; 4, still on
+        sta $d015
+        rts
+
+; flop_tick: flip sprite 2 every 32 bytes. A, X, and Y come back.
+flop_tick:
+        pha
+        lda FLOP_FLAG
+        beq @out
+        inc FLOP_COUNT
+        lda FLOP_COUNT
+        and #FLOP_MASK          ; 31
+        bne @out
+        lda $d015
+        eor #(1 << 2)           ; 4, sprite 2
+        sta $d015
+@out:   pla
+        rts
+
+; chrin_io / chrout_io: one transferred byte, then a floppy tick.
+chrin_io:
+        jsr CHRIN
+        jmp flop_tick
+
+chrout_io:
+        jsr CHROUT
+        jmp flop_tick
 
 ; stu_ptr: stu_i (A low, X high) selects one file byte.
 ; 0-76 are prog_ver through prog_stars. 77-270 are the best block.
@@ -280,7 +349,8 @@ stu_save:
         bne @go
         clc
         rts
-@go:    jsr iec_off
+@go:    jsr disk_show
+        jsr iec_off
         jsr cmd_open
         bcs @bad
         lda #'N'
@@ -312,6 +382,7 @@ stu_catalog:
         lda #0
         sta disk_err
         sta scan_n
+        jsr disk_show
         jsr iec_off
         jsr cmd_open
         bcs @bad
@@ -338,6 +409,7 @@ stu_catalog:
 ; replace the RAM record.
 stu_load:
         jsr copy_sel
+        jsr disk_show
         jsr iec_off
         jsr cmd_open
         bcs @bad
@@ -407,11 +479,11 @@ read_status:
         jsr CLRCHN
         rts
 @digits:
-        jsr CHRIN
+        jsr chrin_io
         sec
         sbc #$30
         sta dos_dig
-        jsr CHRIN
+        jsr chrin_io
         sec
         sbc #$30
         sta disk_code
@@ -429,7 +501,7 @@ read_status:
 @eat:   jsr READST
         and #(1 << 6)           ; 64, end of the status line
         bne @done
-        jsr CHRIN
+        jsr chrin_io
         cmp #$0d
         beq @done
         inx
@@ -452,7 +524,7 @@ send_cmd:
 @s:     cpy cmd_len
         beq @end
         lda stu_file,y
-        jsr CHROUT
+        jsr chrout_io
         iny
         bne @s
 @end:   jsr CLRCHN
@@ -681,7 +753,7 @@ write_body:
         jsr stu_ptr
         ldy #0
         lda (ptr),y
-        jsr CHROUT
+        jsr chrout_io
         jsr READST
         bne @io
         inc stu_i
@@ -704,7 +776,7 @@ write_body:
 
 ; read_body: version first. A mismatch leaves RAM alone.
 read_body:
-        jsr CHRIN
+        jsr chrin_io
         cmp #STU_VER
         beq @ver
         lda #1
@@ -721,7 +793,7 @@ read_body:
         jsr READST
         and #(1 << 6)           ; 64, short file
         bne @short
-        jsr CHRIN
+        jsr chrin_io
         pha
         lda stu_i
         ldx stu_i + 1
@@ -764,21 +836,21 @@ dir_collect:
         rts
 @body:  ldx #LFN_DIR
         jsr CHKIN
-        jsr CHRIN
-        jsr CHRIN
+        jsr chrin_io
+        jsr chrin_io
 @line:  jsr READST
         and #(1 << 6)           ; 64, directory ended
         bne @end
-        jsr CHRIN
+        jsr chrin_io
         sta dos_dig
         jsr READST
         and #(1 << 6)           ; 64, directory ended
         bne @end
-        jsr CHRIN
+        jsr chrin_io
         ora dos_dig
         beq @end
-        jsr CHRIN
-        jsr CHRIN
+        jsr chrin_io
+        jsr chrin_io
         lda #0
         sta dir_len
         sta dir_quo
@@ -789,7 +861,7 @@ dir_collect:
         jsr READST
         and #(1 << 6)           ; 64, stop on end
         bne @eol
-        jsr CHRIN
+        jsr chrin_io
         cmp #0
         beq @eol
         ldx dir_quo
@@ -1134,7 +1206,7 @@ show_name:
         lda #SCR_NAME
         sta screen_id
         jsr draw_name
-        jsr draw_back_hint
+        jsr draw_stop_hint
         jmp flush_queue
 
 ; name_event: letters, digits, space, and a period. Anything else

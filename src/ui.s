@@ -13,6 +13,7 @@ ui_pc:          .byte "Mimic PC layout (default)"
 ui_c64:         .byte "Use C64 layout"
 ui_back:        .byte "Back"
 ui_back_hint:   .byte "RUN/STOP = BACK"
+ui_b_hint:      .byte "B = BACK"
 
 .segment "CODE"
 
@@ -133,12 +134,31 @@ draw_items:
         jmp mark_layout
 @out:   rts
 
-; draw_back_hint: "RUN/STOP = BACK" on the bottom row.
-; draw_back_row: the same line on the row in A. Meteor's own hint
-; already owns the bottom row, so it passes the row above.
+; draw_back_hint: "B = BACK" on the bottom row.
+; draw_back_row: the same line on the row in A.
+; draw_stop_hint / draw_stop_row: "RUN/STOP = BACK" on a typing screen.
+; Meteor's own hint already owns the bottom row, so it passes the row above.
 draw_back_hint:
         lda #BACK_HINT_ROW
 draw_back_row:
+        sta draw_row
+        lda #<ui_b_hint
+        sta ptr
+        lda #>ui_b_hint
+        sta ptr + 1
+        lda #B_HINT_COL
+        sta draw_col
+        lda #B_HINT_LEN
+        sta draw_len
+        lda #COL_HINT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jmp draw_text
+
+draw_stop_hint:
+        lda #BACK_HINT_ROW
+draw_stop_row:
         sta draw_row
         lda #<ui_back_hint
         sta ptr
@@ -383,6 +403,7 @@ show_type:
         jsr draw_cursor
         lda #SCR_TYPE
         sta screen_id
+        jsr draw_back_hint
         jmp flush_queue
 
 ; nav_event: A is an event and the current screen is not the typer.

@@ -76,6 +76,50 @@ def pack_mc(frame):
     return data
 
 
+# 21 rows of 24 pixels. '#' is the hires floppy, right edge on the
+# sprite's right edge so it sits in the corner of the screen.
+FLOPPY = (
+    "........................",
+    "......##################",
+    "......#................#",
+    "......#..##########....#",
+    "......#..#........#....#",
+    "......#..#........#....#",
+    "......#..#........#....#",
+    "......#..##########....#",
+    "......#................#",
+    "......#................#",
+    "......#......####......#",
+    "......#.....#....#.....#",
+    "......#.....#....#.....#",
+    "......#......####......#",
+    "......#................#",
+    "......##################",
+    "......#####........#####",
+    "......#####........#####",
+    "......#####........#####",
+    "......##################",
+    "........................",
+)
+
+
+def write_png(rows, path):
+    """White pixels on black, scaled so the shape is easy to see."""
+    from PIL import Image
+    scale = 8
+    img = Image.new("RGB", (24 * scale, 21 * scale), (0, 0, 0))
+    px = img.load()
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            if ch != "#":
+                continue
+            for dy in range(scale):
+                for dx in range(scale):
+                    px[x * scale + dx, y * scale + dy] = (255, 255, 255)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    img.save(path)
+
+
 def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "wb") as fh:
@@ -84,6 +128,10 @@ def main():
     with open(trav, "wb") as fh:
         fh.write(pack_mc(gen_mapart.TRAVELLER[0]))
         fh.write(pack_mc(gen_mapart.TRAVELLER[1]))
+    flop = os.path.join(os.path.dirname(OUT), "floppy.bin")
+    with open(flop, "wb") as fh:
+        fh.write(pack(FLOPPY))
+    write_png(FLOPPY, os.path.join(ROOT, "build", "shots", "floppy.png"))
 
 
 if __name__ == "__main__":

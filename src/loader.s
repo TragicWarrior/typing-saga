@@ -65,6 +65,9 @@ loader_body:
         jsr draw_msg
         jsr draw_bar_empty
         jsr bar_irq_on
+        lda #0                  ; boot has the bar, not the floppy
+        sta FLOP_FLAG
+        sta FLOP_COUNT
         cli
         ldx #MOD_MAIN
         jsr load_module
@@ -127,8 +130,19 @@ do_decrunch:
 
 ; get_crunched_byte: one packed byte, last byte first. X, Y, carry
 ; and overflow stay as they were. dec leaves carry alone.
+; When the main program has shown the floppy, every 32nd byte flips
+; sprite 2. Boot leaves FLOP_FLAG clear, so the bar is unchanged.
 get_crunched_byte:
-        lda crunch_at
+        lda FLOP_FLAG
+        beq @byte
+        inc FLOP_COUNT
+        lda FLOP_COUNT
+        and #FLOP_MASK          ; 31, a toggle every 32 bytes
+        bne @byte
+        lda $d015
+        eor #(1 << 2)           ; 4, sprite 2
+        sta $d015
+@byte:  lda crunch_at
         bne @lo
         dec crunch_at+1
 @lo:    dec crunch_at

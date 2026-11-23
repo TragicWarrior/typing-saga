@@ -21,6 +21,7 @@
 ;   $8000-$803F  sprite 0, the mouse pointer (64-byte slot)
 ;   $8040-$807F  traveller walk frame 0 (sprite 1, pointer slot 1)
 ;   $8080-$80BF  traveller walk frame 1 (sprite 1, pointer slot 2)
+;   $80C0-$80FF  floppy icon (sprite 2, pointer slot 3, hires)
 ;   $8400-$87E7  screen (1000 bytes)
 ;   $87F8-$87FF  sprite pointers. Sprite 0's pointer is $87F8.
 ;   $8800-$8FFF  our 256-glyph font (2 KB), every screen except the map
@@ -134,6 +135,7 @@ EV_RIGHT        = $86
 EV_BACK         = $87
 EV_CLICK        = $88
 EV_POINT        = $89
+EV_QUIT         = $8A
 Q_MASK          = 15
 
 ; Screens. The main loop dispatches on this.
@@ -202,7 +204,38 @@ SET_BACK_LEN    = 4
 BACK_HINT_ROW   = 24
 BACK_HINT_COL   = 12
 BACK_HINT_LEN   = 15
+B_HINT_COL      = 16
+B_HINT_LEN      = 8
 MET_BACK_ROW    = 23
+
+; B and Q are matrix indexes (row * 8 + column), so shift and layout
+; do not move them. F and J are the home-row index fingers.
+KEY_F           = 21
+KEY_B           = 28
+KEY_J           = 34
+KEY_Q           = 62
+
+; Floppy. Hires sprite 2, bottom right. X is past 255, so bit 2 of
+; $D010 is set. The flag bytes live in the cassette buffer, which the
+; loader and the main program both reach. A tick every 32 bytes is
+; about 4 Hz on a 1541.
+FLOP_FLAG       = $0334
+FLOP_COUNT      = $0335
+FLOP_SLOT       = 3
+FLOP_DATA       = $80C0
+FLOP_X          = 320
+FLOP_Y          = 229
+COL_FLOP        = 1
+FLOP_MASK       = 31
+
+; "PRESS SPACE TO BEGIN" on the HUD row. 20 cells, centered.
+READY_COL       = 10
+READY_LEN       = 20
+
+; Map status. The play prompt is shortened so Q=QUIT fits at the right.
+ST_PLAY_LEN     = 12
+ST_QUIT_COL     = 32
+ST_QUIT_LEN     = 6
 
 ; Module ids for load_module. X = prog_zone selects a zone file,
 ; so zone 1 is module 1.

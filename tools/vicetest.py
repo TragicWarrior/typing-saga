@@ -459,7 +459,7 @@ def lesson_bar(c, number, stars, play):
     glyph = bytes([c["STAR_CH"]] * stars + [c["STAR_EMPTY"]] * (3 - stars))
     text = ("LESSON %d   " % number).encode("ascii") + glyph
     if play:
-        text += b"   RETURN = PLAY"
+        text += b" RETURN=PLAY"
     return text
 
 
@@ -577,9 +577,15 @@ def check_report(mon, lab, c, by_name, check):
     ink = cell_ink(mon, c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"])
     check("report_printed",
           mon.peek(lab["screen_id"])[0] == c["SCR_MENU"]
-          and banner == b"PRINTED" and ink == c["LES_OK"],
-          "id=%d %r ink=%d" % (
-              mon.peek(lab["screen_id"])[0], banner, ink))
+          and banner == b"PRINTED" and ink == c["LES_OK"]
+          and (mon.peek(0xD015)[0] & 4) == 0,
+          "id=%d %r ink=%d d015=%02x" % (
+              mon.peek(lab["screen_id"])[0], banner, ink,
+              mon.peek(0xD015)[0]))
+    tap(mon, lab, by_name["B"])
+    check("report_b",
+          mon.peek(lab["screen_id"])[0] == c["SCR_WHO"],
+          "id=%d" % mon.peek(lab["screen_id"])[0])
 
 
 def check_report_file(check):
@@ -732,8 +738,12 @@ def force_one_step(mon, lab, c):
     freeze_meteor(mon, lab, c)
 
 
-def enter_meteor(mon, lab, c, by_name, game_i, freeze=True):
-    """Return on the game stop. The caller has to be on the map."""
+def enter_meteor(mon, lab, c, by_name, game_i, freeze=True, begin=True):
+    """Return on the game stop. The caller has to be on the map.
+
+    begin presses SPACE, which leaves the ready prompt and spawns the
+    first meteor. freeze then keeps that word from falling.
+    """
     if mon.peek(lab["screen_id"])[0] != c["SCR_MAP"]:
         return False
     mon.poke_many([(lab["map_node"], game_i)])
@@ -741,9 +751,24 @@ def enter_meteor(mon, lab, c, by_name, game_i, freeze=True):
     got = wait_sid(mon, lab, c["SCR_GAME"], timeout=8)
     if got != c["SCR_GAME"]:
         return False
+    if not begin:
+        return True
+    tap(mon, lab, by_name["space"])
+    wait_frames(mon, lab, 4)
     if freeze:
         freeze_meteor(mon, lab, c)
     return True
+
+
+def flop_at_corner(mon, c):
+    """Sprite 2 enabled, hires, and sitting in the bottom right."""
+    return ((mon.peek(0xD015)[0] & 4) == 4
+            and (mon.peek(0xD010)[0] & 4) == 4
+            and (mon.peek(0xD01C)[0] & 4) == 0
+            and mon.peek(0xD004)[0] == (c["FLOP_X"] & 255)
+            and mon.peek(0xD005)[0] == c["FLOP_Y"]
+            and mon.peek(c["SCREEN"] + 0x03FA)[0] == c["FLOP_SLOT"]
+            and (mon.peek(0xD029)[0] & 15) == c["COL_FLOP"])
 
 
 def type_word(mon, lab, by_name, text, arm_clock=False):
@@ -787,10 +812,39 @@ def check_meteor(disk, lab, c, by_name, check):
         check("meteor_map", True)
         sessions0 = u16(mon.peek(lab["sessions"], 2))
 
-        if not enter_meteor(mon, lab, c, by_name, game_i):
+        if not enter_meteor(mon, lab, c, by_name, game_i,
+                            begin=False, freeze=False):
             check("meteor_open", False,
                   "id=%d" % mon.peek(lab["screen_id"])[0])
             return
+        prompt = peek_chars(mon, cell_addr(
+            c, c["HUD_ROW"], c["READY_COL"]), c["READY_LEN"])
+        check("meteor_ready",
+              meteor_falling(mon, c) is None
+              and mon.peek(c["MET_RUN"])[0] == 0
+              and mon.peek(c["MET_SPAWNED"])[0] == 0
+              and mon.peek(lab["les_typed"])[0] == 0
+              and mon.peek(lab["les_errors"])[0] == 0
+              and mon.peek(lab["tod_on"])[0] == 0
+              and prompt == b"PRESS SPACE TO BEGIN"
+              and (mon.peek(0xD015)[0] & 2) == 0,
+              "run=%d spawned=%d typed=%d err=%d tod=%d %r d015=%02x" % (
+                  mon.peek(c["MET_RUN"])[0], mon.peek(c["MET_SPAWNED"])[0],
+                  mon.peek(lab["les_typed"])[0], mon.peek(lab["les_errors"])[0],
+                  mon.peek(lab["tod_on"])[0], prompt, mon.peek(0xD015)[0]))
+        tap(mon, lab, by_name["A"])
+        check("meteor_ready_key",
+              meteor_falling(mon, c) is None
+              and mon.peek(lab["les_typed"])[0] == 0
+              and mon.peek(lab["les_errors"])[0] == 0
+              and mon.peek(lab["tod_on"])[0] == 0
+              and mon.peek(c["MET_RUN"])[0] == 0,
+              "typed=%d err=%d tod=%d run=%d" % (
+                  mon.peek(lab["les_typed"])[0], mon.peek(lab["les_errors"])[0],
+                  mon.peek(lab["tod_on"])[0], mon.peek(c["MET_RUN"])[0]))
+        tap(mon, lab, by_name["space"])
+        wait_frames(mon, lab, 4)
+        freeze_meteor(mon, lab, c)
         title = peek_chars(mon, cell_addr(c, 0, c["MET_TITLE_COL"]),
                            c["MET_TITLE_LEN"])
         hint = peek_chars(mon, cell_addr(c, 24, c["MET_HINT_COL"]),
@@ -814,6 +868,7 @@ def check_meteor(disk, lab, c, by_name, check):
               and shown == slot["text"]
               and title == b"METEOR SHOWER"
               and hint == b"TYPE THE LOWEST WORD"
+              and mon.peek(lab["tod_on"])[0] == 0
               and zone_ch == b"Z1"
               and vic_color(mon, 0xD021) == 0
               and vic_color(mon, 0xD022) == c["MET_MC1"]
@@ -1166,7 +1221,8 @@ def main():
                  "sess_gross", "sess_net", "sess_acc", "sess_stars",
                  "les_errors", "dbg_time", "dbg_secs", "name_len",
                  "sess_n", "sess_log", "sess_prior", "sess_keys",
-                 "sessions", "pc_plain", "stu_name"):
+                 "sessions", "pc_plain", "stu_name",
+                 "les_on", "les_typed", "tod_on", "flop_hold", "flop_seen"):
         if name not in lab:
             raise SystemExit("label file has no %s" % name)
     c = consts.load()
@@ -1269,6 +1325,10 @@ def main():
         check("mouse_sprite", sx == 124 and sy == 130 and (sh & 1) == 0,
               "sprite %d,%d hi=%02x" % (sx, sy, sh))
 
+        mon.poke_many([
+            (lab["flop_hold"], 1),
+            (lab["flop_seen"], 0),
+        ])
         tap(mon, lab, by_name["return"])
         who = peek_chars(mon, cell_addr(
             c, c["MENU_TITLE_ROW"], c["WHO_TITLE_COL"]), c["WHO_TITLE_LEN"])
@@ -1280,6 +1340,17 @@ def main():
               and mon.peek(lab["menu_sel"])[0] == 0,
               "id=%d %r %r" % (mon.peek(lab["screen_id"])[0], who, newbie))
         check("shot_who", shot(mon, os.path.join(shots, "09_who.png")))
+        bhint = peek_chars(mon, cell_addr(
+            c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
+        check("who_b_hint", bhint == b"B = BACK", repr(bhint))
+        check("disk_icon_on",
+              flop_at_corner(mon, c) and mon.peek(lab["flop_seen"])[0] == 1,
+              "d015=%02x d010=%02x x=%d y=%d ptr=%d seen=%d" % (
+                  mon.peek(0xD015)[0], mon.peek(0xD010)[0],
+                  mon.peek(0xD004)[0], mon.peek(0xD005)[0],
+                  mon.peek(c["SCREEN"] + 0x03FA)[0],
+                  mon.peek(lab["flop_seen"])[0]))
+        mon.poke_many([(lab["flop_hold"], 0)])
 
         tap(mon, lab, by_name["return"])
         hint = peek_chars(mon, cell_addr(
@@ -1289,6 +1360,17 @@ def main():
               and hint == b"LETTERS DIGITS SPACE .",
               "id=%d %r" % (mon.peek(lab["screen_id"])[0], hint))
         check("shot_name", shot(mon, os.path.join(shots, "10_name.png")))
+        stop_hint = peek_chars(mon, cell_addr(
+            c, c["BACK_HINT_ROW"], c["BACK_HINT_COL"]), c["BACK_HINT_LEN"])
+        check("name_stop_hint", stop_hint == b"RUN/STOP = BACK",
+              repr(stop_hint))
+        tap(mon, lab, by_name["B"])
+        named = peek_chars(mon, cell_addr(
+            c, c["NAME_ROW"], c["NAME_COL"]), 1)
+        check("name_b",
+              named == b"B" and mon.peek(lab["name_len"])[0] == 1,
+              "%r len=%d" % (named, mon.peek(lab["name_len"])[0]))
+        tap(mon, lab, by_name["del"])
         tap(mon, lab, by_name["comma"])
         check("name_comma", mon.peek(lab["name_len"])[0] == 0,
               "len=%d" % mon.peek(lab["name_len"])[0])
@@ -1308,6 +1390,19 @@ def main():
               "id=%d sel=%d %r" % (mon.peek(lab["screen_id"])[0],
                                    mon.peek(lab["menu_sel"])[0], start))
         check("shot_menu", shot(mon, os.path.join(shots, "02_menu.png")))
+        check("disk_icon_off", (mon.peek(0xD015)[0] & 4) == 0,
+              "d015=%02x" % mon.peek(0xD015)[0])
+        bhint = peek_chars(mon, cell_addr(
+            c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
+        check("menu_b_hint", bhint == b"B = BACK", repr(bhint))
+        tap(mon, lab, by_name["B"])
+        check("menu_b",
+              mon.peek(lab["screen_id"])[0] == c["SCR_WHO"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+        tap(mon, lab, by_name["return"])
+        check("menu_b_return",
+              mon.peek(lab["screen_id"])[0] == c["SCR_MENU"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
 
         poke_mouse(mon, lab, 160, 100, 2)
         poke_mouse(mon, lab, 160, 100, 0)
@@ -1385,14 +1480,14 @@ def main():
         back_hi = mon.peek(cell_addr(
             c, c["MENU_ITEM2_ROW"], c["MENU_ITEM_COL"]))[0]
         hint = peek_chars(mon, cell_addr(
-            c, c["BACK_HINT_ROW"], c["BACK_HINT_COL"]), c["BACK_HINT_LEN"])
+            c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
         check("layout_apply",
               mark0 == 32 and mark1 == c["CHECK_CH"]
               and mon.peek(lab["menu_sel"])[0] == 2
               and mon.peek(lab["layout_mode"])[0] == 1
               and mon.peek(lab["screen_id"])[0] == c["SCR_SETTINGS"]
               and (back_hi & 128) != 0
-              and hint == b"RUN/STOP = BACK",
+              and hint == b"B = BACK",
               "mark %d %d sel=%d mode=%d hi=%d hint=%r" % (
                   mark0, mark1, mon.peek(lab["menu_sel"])[0],
                   mon.peek(lab["layout_mode"])[0], back_hi, hint))
@@ -1436,8 +1531,8 @@ def main():
               "id=%d mode=%d" % (got, mon.peek(lab["layout_mode"])[0]))
         tap(mon, lab, by_name["cud"])
         tap(mon, lab, by_name["return"])
-        tap(mon, lab, by_name["stop"])
-        check("menu_back", mon.peek(lab["screen_id"])[0] == c["SCR_MENU"],
+        tap(mon, lab, by_name["B"])
+        check("settings_b", mon.peek(lab["screen_id"])[0] == c["SCR_MENU"],
               "id=%d" % mon.peek(lab["screen_id"])[0])
         tap(mon, lab, by_name["cud"])
         check("menu_down", mon.peek(lab["menu_sel"])[0] == 1,
@@ -1488,6 +1583,37 @@ def main():
         blank_bar = bytes(mon.peek(cell_addr(c, 23, 1), 8))
         check("map_back_hint", bar == b"START" and blank_bar == b" " * 8,
               "bar=%r row23=%r" % (bar, blank_bar))
+        quit_hint = peek_chars(mon, cell_addr(
+            c, 24, c["ST_QUIT_COL"]), c["ST_QUIT_LEN"])
+        check("map_quit_hint", quit_hint == b"Q=QUIT", repr(quit_hint))
+        tap(mon, lab, by_name["B"])
+        check("map_b",
+              mon.peek(lab["screen_id"])[0] == c["SCR_MENU"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+        tap(mon, lab, by_name["return"])
+        got = wait_sid(mon, lab, c["SCR_MAP"])
+        check("map_b_return", got == c["SCR_MAP"], "id=%d" % got)
+        tap(mon, lab, by_name["Q"])
+        got = wait_sid(mon, lab, c["SCR_TITLE"])
+        try:
+            saved = student.decode(student.read_named(disk, "ADA.TS"))
+        except (SystemExit, ValueError, OSError) as exc:
+            saved = None
+            save_err = str(exc)
+        else:
+            save_err = ""
+        check("map_q",
+              got == c["SCR_TITLE"] and saved is not None
+              and saved["zone"] == 1 and saved["node"] == z1["start"],
+              "id=%d node=%s err=%s" % (
+                  got,
+                  None if saved is None else saved["node"],
+                  save_err))
+        tap(mon, lab, by_name["return"])
+        tap(mon, lab, by_name["return"])
+        tap(mon, lab, by_name["return"])
+        got = wait_settled_map(mon, lab, c, 1, z1["name"], z1["start"], start)
+        check("map_q_return", got is True, "settled=%s" % got)
         check("shot_map", shot(mon, os.path.join(shots, "06_map.png")))
         # Code 32 is the space glyph. It has to be blank, not the path tile.
         blank = bytes(mon.peek(c["FONT"] + 32 * 8, 8))
@@ -1577,6 +1703,45 @@ def main():
                   mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021), title,
                   mon.peek(0xD018)[0], mon.peek(0xD01C)[0],
                   vic_color(mon, 0xD028)))
+        prompt = peek_chars(mon, cell_addr(
+            c, c["HUD_ROW"], c["READY_COL"]), c["READY_LEN"])
+        f_cell = by_name["F"]["cells"][0][0]
+        j_cell = by_name["J"]["cells"][0][0]
+        check("lesson_ready",
+              prompt == b"PRESS SPACE TO BEGIN"
+              and mon.peek(lab["les_on"])[0] == 0
+              and mon.peek(lab["tod_on"])[0] == 0
+              and mon.peek(lab["les_typed"])[0] == 0
+              and mon.peek(lab["les_errors"])[0] == 0
+              and mon.peek(c["SCREEN"] + f_cell)[0] == ord("F")
+              and mon.peek(c["SCREEN"] + j_cell)[0] == ord("J"),
+              "prompt=%r on=%d tod=%d typed=%d err=%d f=%d j=%d" % (
+                  prompt, mon.peek(lab["les_on"])[0], mon.peek(lab["tod_on"])[0],
+                  mon.peek(lab["les_typed"])[0], mon.peek(lab["les_errors"])[0],
+                  mon.peek(c["SCREEN"] + f_cell)[0],
+                  mon.peek(c["SCREEN"] + j_cell)[0]))
+        tap(mon, lab, by_name["A"])
+        tap(mon, lab, by_name["B"])
+        prompt = peek_chars(mon, cell_addr(
+            c, c["HUD_ROW"], c["READY_COL"]), c["READY_LEN"])
+        check("lesson_ready_key",
+              mon.peek(lab["les_typed"])[0] == 0
+              and mon.peek(lab["les_errors"])[0] == 0
+              and mon.peek(lab["tod_on"])[0] == 0
+              and mon.peek(lab["les_on"])[0] == 0
+              and prompt == b"PRESS SPACE TO BEGIN",
+              "typed=%d err=%d tod=%d on=%d %r" % (
+                  mon.peek(lab["les_typed"])[0], mon.peek(lab["les_errors"])[0],
+                  mon.peek(lab["tod_on"])[0], mon.peek(lab["les_on"])[0], prompt))
+        tap(mon, lab, by_name["space"])
+        wait_frames(mon, lab, 4)
+        check("lesson_begun",
+              mon.peek(lab["les_on"])[0] == 1
+              and mon.peek(lab["tod_on"])[0] == 0
+              and mon.peek(lab["les_typed"])[0] == 0,
+              "on=%d tod=%d typed=%d" % (
+                  mon.peek(lab["les_on"])[0], mon.peek(lab["tod_on"])[0],
+                  mon.peek(lab["les_typed"])[0]))
         hud = peek_chars(mon, cell_addr(c, c["HUD_ROW"], 0), 30)
         check("hud_row",
               hud == b"TIME 0:00   WPM   0   ACC 100%",
@@ -1712,12 +1877,22 @@ def main():
         # cell white. The right key then turns the typed cell green.
         want = gen_lessons.grade(
             len(lesson_text) + 1, len(lesson_text), 1, 10, 1)
-        tap(mon, lab, by_name["D"])
+        tap(mon, lab, by_name["space"])
+        wait_frames(mon, lab, 4)
+        typed0 = mon.peek(lab["les_typed"])[0]
+        err0 = mon.peek(lab["les_errors"])[0]
+        tap(mon, lab, by_name["B"])
         bad_ink = cell_ink(mon, c, c["LES_ROW0"], c["LES_COL"])
         next_ink = cell_ink(mon, c, c["LES_ROW0"], c["LES_COL"] + 1)
         check("typed_wrong",
               bad_ink == c["LES_BAD"] and next_ink == c["LES_AHEAD"],
               "ink %d %d" % (bad_ink, next_ink))
+        check("lesson_b",
+              mon.peek(lab["les_typed"])[0] == typed0 + 1
+              and mon.peek(lab["les_errors"])[0] == err0 + 1,
+              "typed %d -> %d err %d -> %d" % (
+                  typed0, mon.peek(lab["les_typed"])[0],
+                  err0, mon.peek(lab["les_errors"])[0]))
         check("shot_lesson",
               shot(mon, os.path.join(shots, "08_lesson.png")))
         tap(mon, lab, glyph_key(by_name, lesson_text[0]))
@@ -1793,7 +1968,10 @@ def main():
                   verdict_ink, worst, nxt, gmark, amark))
         typed_png = os.path.join(shots, "04_typed.png")
         check("shot_typed", shot(mon, typed_png), typed_png)
-        tap(mon, lab, by_name["return"])
+        res_hint = peek_chars(mon, cell_addr(
+            c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
+        check("result_b_hint", res_hint == b"B = BACK", repr(res_hint))
+        tap(mon, lab, by_name["B"])
         passed_ink = mon.peek(
             c["COLORRAM"] + lesson["row"] * 40 + lesson["col"])[0] & 15
         passed_bar = bytes(mon.peek(cell_addr(c, 24, 2), 32))
@@ -1824,7 +2002,13 @@ def main():
               mon.peek(lab["screen_id"])[0] == c["SCR_TUNNEL"]
               and meadow == b"HOME MEADOW" and other != b"TOP RIDGE",
               "id=%d %r %r" % (mon.peek(lab["screen_id"])[0], meadow, other))
-        tap(mon, lab, by_name["stop"])
+        tun_hint = peek_chars(mon, cell_addr(
+            c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
+        check("tunnel_b_hint", tun_hint == b"B = BACK", repr(tun_hint))
+        tap(mon, lab, by_name["B"])
+        check("tunnel_b",
+              mon.peek(lab["screen_id"])[0] == c["SCR_MAP"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
 
         mon.poke_many([
             (lab["prog_passed"], z1["stops"] - 1),

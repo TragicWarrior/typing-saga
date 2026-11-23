@@ -108,6 +108,9 @@ main:
         lda #$36
         sta $01
         jsr clear_bss
+        lda #0
+        sta FLOP_FLAG
+        sta FLOP_COUNT
         lda #DBG_IDLE
         sta dbg_row
         jsr setup_vic
@@ -217,5 +220,7 @@ sprite_bin:
         .incbin "src/gen/sprite.bin"
 traveller_bin:
         .incbin "src/gen/traveller.bin"
+floppy_bin:
+        .incbin "src/gen/floppy.bin"
 
 .include "gen/keys.inc"

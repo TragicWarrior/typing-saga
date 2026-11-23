@@ -150,8 +150,15 @@ edges_and_paint:
         bne @paint
         ldx index
         cpx flash_key
+        beq @hold
+        ; READY keeps the home-row bumps lit after a tap.
+        lda les_on
         bne @paint
-        lda #1
+        cpx #KEY_F
+        beq @hold
+        cpx #KEY_J
+        bne @paint
+@hold:  lda #1
         sta idown
 @paint: jsr paint_one
 @skip:  ldx index
@@ -205,6 +212,23 @@ on_press:
 @right: lda #EV_RIGHT
         jmp queue_ev
 @not_clr:
+        ; B is BACK wherever letters are not being typed. The matrix
+        ; index is the same key in both layouts. Q quits only on the map.
+        lda index
+        cmp #KEY_B
+        bne @not_b
+        jsr typing_screen
+        beq @char
+        lda #EV_BACK
+        jmp queue_ev
+@not_b: lda index
+        cmp #KEY_Q
+        bne @char
+        lda screen_id
+        cmp #SCR_MAP
+        bne @char
+        lda #EV_QUIT
+        jmp queue_ev
 @char:  lda matrix_held + 1
         and #(1 << 7)           ; 128, left shift
         bne @shifted
@@ -226,6 +250,18 @@ on_press:
 @have:  beq @out
         jmp queue_ev
 @out:   rts
+
+; typing_screen: Z is set on name entry, a drill, the gate, and Meteor.
+; Those screens type a B. Every other screen treats B as BACK.
+; The gate shares the lesson screen. The stage-1 picture does not.
+typing_screen:
+        lda screen_id
+        cmp #SCR_NAME
+        beq @yes
+        cmp #SCR_LESSON
+        beq @yes
+        cmp #SCR_GAME
+@yes:   rts
 
 ; shifted: Z is clear when either shift key is held.
 shifted:

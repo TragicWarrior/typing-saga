@@ -119,15 +119,17 @@ lesson_open:
         lda draw_i
         cmp #14
         bne @blank
-        lda #1
+        lda #0
         sta les_on
         jsr redraw
         jsr flash_current
-        jsr hud_draw
+        jsr ready_home
+        jmp ready_prompt
 @out:   rts
 
 ; lesson_event: A is the event. BACK leaves without a result.
-; Delete and Return are not part of a drill.
+; Delete and Return are not part of a drill. Until SPACE, nothing
+; else is counted and the clock stays off.
 lesson_event:
         cmp #EV_BACK
         bne @del
@@ -138,8 +140,64 @@ lesson_event:
         beq @out
         cmp #$80
         bcs @out
-        jmp lesson_type
+        ldx les_on
+        bne @type
+        cmp #32                 ; space screen code
+        bne @out
+        jmp ready_go
+@type:  jmp lesson_type
 @out:   rts
+
+; ready_go: SPACE starts the drill. That space is not typed.
+; The clock still waits for the next glyph.
+ready_go:
+        lda #1
+        sta les_on
+        jsr ready_clear
+        jmp hud_draw
+
+; ready_home: the next key is already lit. Also light F and J.
+ready_home:
+        lda #1
+        sta idown
+        lda #KEY_F
+        jsr paint_index
+        lda #1
+        sta idown
+        lda #KEY_J
+        jmp paint_index
+
+; ready_clear: drop the home-row bumps. The prompted key stays lit.
+ready_clear:
+        lda #KEY_F
+        cmp flash_key
+        beq @j
+        jsr paint_up
+@j:     lda #KEY_J
+        cmp flash_key
+        beq @out
+        jmp paint_up
+@out:   rts
+
+; ready_prompt: "PRESS SPACE TO BEGIN" on the HUD row.
+ready_prompt:
+        lda #HUD_ROW
+        jsr blank_row
+        lda #<ready_msg
+        sta ptr
+        lda #>ready_msg
+        sta ptr + 1
+        lda #HUD_ROW
+        sta draw_row
+        lda #READY_COL
+        sta draw_col
+        lda #READY_LEN
+        sta draw_len
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jmp draw_text
 
 ; lesson_abort: the stop is not passed. The result screen is separate.
 lesson_abort:
@@ -674,6 +732,14 @@ paint_down:
         sta index
         lda #1
         sta idown
+        sei
+        jsr paint_one
+        cli
+        rts
+
+; paint_index: A is a matrix index. idown is already 0 or 1.
+paint_index:
+        sta index
         sei
         jsr paint_one
         cli
@@ -1629,6 +1695,8 @@ res_worst:
         .byte "WORST"
 res_go:
         .byte "RETURN CONTINUES"
+ready_msg:
+        .byte "PRESS SPACE TO BEGIN"
 hud_time:
         .byte "TIME"
 hud_wpm:
