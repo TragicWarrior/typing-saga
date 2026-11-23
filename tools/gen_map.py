@@ -175,6 +175,33 @@ def _route_from(rows, at, src, direction):
     return None
 
 
+def _road_passes(nodes, start):
+    """Number the lesson, the game, and the gate in road order.
+
+    A walk from the start tries neighbours north, south, west, then
+    east. The first lesson, game, or gate it reaches is pass 0, the
+    next new one is pass 1, and so on. Start and the tunnel stay at
+    NONE, so they are always open and are not a step of progress.
+    """
+    seen = {start}
+    queue = deque([start])
+    order = []
+    while queue:
+        cur = queue.popleft()
+        for dest in nodes[cur]["n"]:
+            if dest == NONE or dest in seen:
+                continue
+            seen.add(dest)
+            queue.append(dest)
+            if nodes[dest]["type"] in (LESSON, GAME, GATE):
+                order.append(nodes[dest])
+    if len(seen) != len(nodes):
+        raise SystemExit("road order missed a node")
+    for index, node in enumerate(order):
+        node["pass"] = index
+    return len(order)
+
+
 def build(path):
     name, d021, d022, d023, style, colours, rows = parse(path)
     nodes, at = _nodes_of(rows)
@@ -196,17 +223,12 @@ def build(path):
                     gen_mapart.MAP_X + gx * 2,
                     gen_mapart.MAP_Y + gy * 2,
                 ))
-    lessons = sorted(
-        (n for n in nodes if n["type"] == LESSON), key=lambda n: n["number"])
-    order = lessons + [n for n in nodes if n["type"] == GAME]
-    order += [n for n in nodes if n["type"] == GATE]
-    for i, node in enumerate(order):
-        node["pass"] = i
+    start = next(i for i, n in enumerate(nodes) if n["type"] == START)
+    stops = _road_passes(nodes, start)
     px, ccol = gen_mapart.build(rows, colours, style)
     # Row 24 stays a blank black bar. The game draws the stop's status.
     texts = gen_mapart.bars(name, "")
     screen, color, charset, total, mc = gen_mapart.encode(px, ccol, texts)
-    start = next(i for i, n in enumerate(nodes) if n["type"] == START)
     zone_id = 1 if "zone1" in os.path.basename(path) else 2
     return {
         "name": name, "bg": d021, "mc1": d022, "mc2": d023, "zone": zone_id,
@@ -214,7 +236,7 @@ def build(path):
         "nodes": nodes, "routes": routes, "screen": screen, "color": color,
         "charset": charset, "chars": total, "mc": mc,
         "text": len(gen_mapart.TEXT_CODES),
-        "start": start, "stops": len(order), "rows": rows,
+        "start": start, "stops": stops, "rows": rows,
     }
 
 
@@ -292,6 +314,15 @@ def check(built):
                 dirs.add(d)
     if dirs != {0, 1, 2, 3}:
         raise SystemExit("%s never turns %s" % (built["name"], sorted(dirs)))
+    scored = [n for n in nodes if n["type"] in (LESSON, GAME, GATE)]
+    passes = sorted(n["pass"] for n in scored)
+    if passes != list(range(len(scored))):
+        raise SystemExit("%s pass indexes are not the road" % built["name"])
+    if any(n["pass"] != NONE for n in nodes if n["type"] in (START, TUNNEL)):
+        raise SystemExit("%s start or tunnel is on the pass list" % built["name"])
+    gate = next(n for n in nodes if n["type"] == GATE)
+    if gate["pass"] != len(scored) - 1:
+        raise SystemExit("%s gate is not the last stop" % built["name"])
     if built["chars"] > 256:
         raise SystemExit("%s uses %d characters" % (built["name"], built["chars"]))
 

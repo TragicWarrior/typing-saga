@@ -454,6 +454,153 @@ def edge_key(built, src, dest):
     raise SystemExit("no edge %d -> %d" % (src, dest))
 
 
+def road_stops(built):
+    """Node indexes in pass order. Start and the tunnel are omitted."""
+    scored = [
+        i for i, node in enumerate(built["nodes"]) if node["pass"] != 255]
+    scored.sort(key=lambda i: built["nodes"][i]["pass"])
+    return scored
+
+
+def path_nodes(built, src, dest):
+    """Indexes from src to dest, excluding src."""
+    parent = {src: None}
+    queue = [src]
+    head = 0
+    while head < len(queue):
+        cur = queue[head]
+        head += 1
+        if cur == dest:
+            break
+        for nxt in built["nodes"][cur]["n"]:
+            if nxt == 255 or nxt in parent:
+                continue
+            parent[nxt] = cur
+            queue.append(nxt)
+    if dest not in parent:
+        return None
+    path = []
+    cur = dest
+    while cur != src:
+        path.append(cur)
+        cur = parent[cur]
+    path.reverse()
+    return path
+
+
+def walk_nodes(mon, lab, by_name, built, src, dest):
+    """Cursor-walk one graph path. Returns the node where it stopped."""
+    path = path_nodes(built, src, dest)
+    if path is None:
+        return None
+    here = src
+    for nxt in path:
+        key, shift = edge_key(built, here, nxt)
+        tap(mon, lab, by_name[key], shift=shift)
+        got = wait_node(mon, lab, nxt, timeout=8)
+        if got != nxt:
+            return got
+        here = nxt
+    return dest
+
+
+def pass_frontier(mon, lab, c, node, passed_addr, want):
+    """Mark the frontier stop passed and wait until the map is back."""
+    mon.poke_many([
+        (lab["dbg_stars"], 1),
+        (lab["dbg_pass"], 1),
+    ])
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        if (mon.peek(passed_addr)[0] == want
+                and mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
+                and mon.peek(lab["map_node"])[0] == node
+                and mon.peek(lab["dbg_pass"])[0] == 0):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def check_road(mon, lab, c, by_name, check, built, zone, skip_first_pass):
+    """Walk from the start to the gate in road order.
+
+    Each stop is passed with a poke, except the gate. The game is
+    entered and left first, and the following stop must then be
+    reachable. skip_first_pass leaves an already-saved lesson star
+    slot alone.
+    """
+    stops = road_stops(built)
+    start = built["start"]
+    passed_addr = lab["prog_passed"] + zone - 1
+    mon.poke_many([
+        (passed_addr, 1 if skip_first_pass else 0),
+        (lab["map_node"], start),
+        (lab["prog_node"], start),
+        (lab["dbg_pass"], 0),
+    ])
+    here = start
+    tag = "z%d" % zone
+    expect_next = False
+    for index, stop in enumerate(stops):
+        got = walk_nodes(mon, lab, by_name, built, here, stop)
+        node = built["nodes"][stop]
+        passed_now = mon.peek(passed_addr)[0]
+        on_map = mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
+        if got != stop or not on_map:
+            check("road_%s" % tag, False,
+                  "toward pass %d got %s id %d" % (
+                      node["pass"], got,
+                      mon.peek(lab["screen_id"])[0]))
+            mon.poke_many([(lab["dbg_pass"], 0)])
+            return
+        if expect_next:
+            check("game_next_%s" % tag,
+                  got == stop and passed_now == node["pass"],
+                  "node=%d passed=%d want=%d" % (
+                      got, passed_now, node["pass"]))
+            expect_next = False
+        if node["type"] == gen_map.GAME:
+            tap(mon, lab, by_name["return"])
+            sid = wait_sid(mon, lab, c["SCR_GAME"], timeout=8)
+            tap(mon, lab, by_name["stop"])
+            back = wait_sid(mon, lab, c["SCR_MAP"], timeout=8)
+            node_now = mon.peek(lab["map_node"])[0]
+            check("game_enter_%s" % tag,
+                  sid == c["SCR_GAME"] and back == c["SCR_MAP"]
+                  and node_now == stop and passed_now == node["pass"],
+                  "enter=%s back=%s node=%d passed=%d want=%d" % (
+                      sid, back, node_now, passed_now, node["pass"]))
+            if back != c["SCR_MAP"] or node_now != stop:
+                mon.poke_many([(lab["dbg_pass"], 0)])
+                check("road_%s" % tag, False, "left the game")
+                return
+            if not pass_frontier(
+                    mon, lab, c, stop, passed_addr, node["pass"] + 1):
+                check("road_%s" % tag, False,
+                      "game pass stayed %d" % mon.peek(passed_addr)[0])
+                mon.poke_many([(lab["dbg_pass"], 0)])
+                return
+            expect_next = True
+            here = stop
+            continue
+        if node["type"] == gen_map.GATE:
+            check("road_%s" % tag, passed_now == node["pass"],
+                  "passed=%d gate=%d" % (passed_now, node["pass"]))
+            return
+        if skip_first_pass and index == 0:
+            here = stop
+            continue
+        if not pass_frontier(
+                mon, lab, c, stop, passed_addr, node["pass"] + 1):
+            check("road_%s" % tag, False,
+                  "pass %d stayed %d" % (
+                      node["pass"], mon.peek(passed_addr)[0]))
+            mon.poke_many([(lab["dbg_pass"], 0)])
+            return
+        here = stop
+    check("road_%s" % tag, False, "no gate")
+
+
 def lesson_bar(c, number, stars, play):
     """Status-bar bytes for a lesson stop, starting at column 2."""
     glyph = bytes([c["STAR_CH"]] * stars + [c["STAR_EMPTY"]] * (3 - stars))
@@ -2067,6 +2214,10 @@ def main():
               mon.peek(lab["screen_id"])[0] == c["SCR_MAP"],
               "id=%d" % mon.peek(lab["screen_id"])[0])
 
+        # Lesson 1 is already passed. The walk passes the rest in
+        # road order and stops on the gate, which this poke then takes.
+        check_road(mon, lab, c, by_name, check, z1, 1, True)
+
         mon.poke_many([
             (lab["prog_passed"], z1["stops"] - 1),
             (lab["map_node"], gate_i),
@@ -2097,6 +2248,13 @@ def main():
                   vic_color(mon, 0xD021), ridge, mon.peek(lab["map_node"])[0],
                   sx, sy, sh, mon.peek(0xD018)[0], chr2 == z2["charset"]))
         check("shot_zone2", shot(mon, os.path.join(shots, "07_zone2.png")))
+
+        check_road(mon, lab, c, by_name, check, z2, 2, False)
+        mon.poke_many([
+            (lab["map_node"], z2_start_i),
+            (lab["prog_node"], z2_start_i),
+            (lab["dbg_pass"], 0),
+        ])
 
         key, shift = edge_key(z2, z2_start_i, z2_tun_i)
         tap(mon, lab, by_name[key], shift=shift)
