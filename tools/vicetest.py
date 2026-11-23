@@ -1034,7 +1034,7 @@ def check_meteor(disk, lab, c, by_name, check):
             return
         back = peek_chars(mon, cell_addr(
             c, c["MET_BACK_ROW"], c["BACK_HINT_COL"]), c["BACK_HINT_LEN"])
-        check("meteor_back_hint", back == b"RUN/STOP = BACK", repr(back))
+        check("meteor_back_hint", back == b"SHIFT+B = BACK", repr(back))
         cannon_x = slot["col"] * 8 + c["SPRITE_X0"]
         cannon_y = c["MET_CANNON"] * 8 + c["SPRITE_Y0"]
         check("meteor_cannon",
@@ -1522,7 +1522,7 @@ def main():
         check("shot_name", shot(mon, os.path.join(shots, "10_name.png")))
         stop_hint = peek_chars(mon, cell_addr(
             c, c["BACK_HINT_ROW"], c["BACK_HINT_COL"]), c["BACK_HINT_LEN"])
-        check("name_stop_hint", stop_hint == b"RUN/STOP = BACK",
+        check("name_stop_hint", stop_hint == b"SHIFT+B = BACK",
               repr(stop_hint))
         tap(mon, lab, by_name["B"])
         named = peek_chars(mon, cell_addr(
@@ -1582,7 +1582,8 @@ def main():
               mon.peek(lab["screen_id"])[0] == c["SCR_NAME"]
               and taken == b"THAT NAME IS TAKEN",
               "id=%d %r" % (mon.peek(lab["screen_id"])[0], taken))
-        tap(mon, lab, by_name["stop"])
+        # SHIFT+B is BACK on every screen, typing screens included.
+        tap(mon, lab, by_name["B"], shift=1)
         ada = peek_chars(mon, cell_addr(
             c, c["WHO_ROW0"], c["MENU_ITEM_COL"]), 3)
         check("who_back",
@@ -1894,7 +1895,7 @@ def main():
         title = peek_chars(mon, cell_addr(c, c["TITLE_ROW"], c["TITLE_NAME_COL"]), 8)
         les_hint = peek_chars(mon, cell_addr(
             c, c["HINT_ROW"], c["HINT_COL"]), c["BACK_HINT_LEN"])
-        check("lesson_back_hint", les_hint == b"RUN/STOP = BACK",
+        check("lesson_back_hint", les_hint == b"SHIFT+B = BACK",
               repr(les_hint))
         check("lesson_screen",
               mon.peek(lab["screen_id"])[0] == c["SCR_LESSON"]

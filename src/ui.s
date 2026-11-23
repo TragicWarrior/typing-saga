@@ -12,7 +12,7 @@ ui_set_name:    .byte "SETTINGS"
 ui_pc:          .byte "Mimic PC layout (default)"
 ui_c64:         .byte "Use C64 layout"
 ui_back:        .byte "Back"
-ui_back_hint:   .byte "RUN/STOP = BACK"
+ui_back_hint:   .byte "SHIFT+B = BACK"
 ui_b_hint:      .byte "B = BACK"
 
 .segment "CODE"
@@ -136,7 +136,7 @@ draw_items:
 
 ; draw_back_hint: "B = BACK" on the bottom row.
 ; draw_back_row: the same line on the row in A.
-; draw_stop_hint / draw_stop_row: "RUN/STOP = BACK" on a typing screen.
+; draw_stop_hint / draw_stop_row: "SHIFT+B = BACK" on a typing screen.
 ; Meteor's own hint already owns the bottom row, so it passes the row above.
 draw_back_hint:
         lda #BACK_HINT_ROW

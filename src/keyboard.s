@@ -212,13 +212,19 @@ on_press:
 @right: lda #EV_RIGHT
         jmp queue_ev
 @not_clr:
-        ; B is BACK wherever letters are not being typed. The matrix
-        ; index is the same key in both layouts. Q quits only on the map.
+        ; SHIFT+B is BACK on every screen. Plain B is BACK wherever
+        ; letters are not being typed; on a typing screen it types a B.
+        ; The matrix index is the same key in both layouts. Q quits
+        ; only on the map. (Zone 4 will teach capitals: SHIFT+B has to
+        ; give way to a typed "B" on drills that contain one.)
         lda index
         cmp #KEY_B
         bne @not_b
+        jsr shifted
+        bne @b_back
         jsr typing_screen
         beq @char
+@b_back:
         lda #EV_BACK
         jmp queue_ev
 @not_b: lda index
