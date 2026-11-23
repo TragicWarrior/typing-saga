@@ -888,7 +888,7 @@ def force_one_step(mon, lab, c):
 def enter_meteor(mon, lab, c, by_name, game_i, freeze=True, begin=True):
     """Return on the game stop. The caller has to be on the map.
 
-    begin presses SPACE, which leaves the ready prompt and spawns the
+    begin presses SPACE (any key will do), which leaves the ready prompt and spawns the
     first meteor. freeze then keeps that word from falling.
     """
     if mon.peek(lab["screen_id"])[0] != c["SCR_MAP"]:
@@ -965,7 +965,7 @@ def check_meteor(disk, lab, c, by_name, check):
                   "id=%d" % mon.peek(lab["screen_id"])[0])
             return
         prompt = peek_chars(mon, cell_addr(
-            c, c["HUD_ROW"], c["READY_COL"]), c["READY_LEN"])
+            c, c["HUD_ROW"], c["MET_READY_COL"]), c["MET_READY_LEN"])
         check("meteor_ready",
               meteor_falling(mon, c) is None
               and mon.peek(c["MET_RUN"])[0] == 0
@@ -973,24 +973,24 @@ def check_meteor(disk, lab, c, by_name, check):
               and mon.peek(lab["les_typed"])[0] == 0
               and mon.peek(lab["les_errors"])[0] == 0
               and mon.peek(lab["tod_on"])[0] == 0
-              and prompt == b"PRESS SPACE TO BEGIN"
+              and prompt == b"PRESS ANY KEY TO START"
               and (mon.peek(0xD015)[0] & 2) == 0,
               "run=%d spawned=%d typed=%d err=%d tod=%d %r d015=%02x" % (
                   mon.peek(c["MET_RUN"])[0], mon.peek(c["MET_SPAWNED"])[0],
                   mon.peek(lab["les_typed"])[0], mon.peek(lab["les_errors"])[0],
                   mon.peek(lab["tod_on"])[0], prompt, mon.peek(0xD015)[0]))
+        # Any key starts the round. That key is not typed, and the
+        # clock waits for the first letter after it.
         tap(mon, lab, by_name["A"])
+        wait_frames(mon, lab, 4)
         check("meteor_ready_key",
-              meteor_falling(mon, c) is None
-              and mon.peek(lab["les_typed"])[0] == 0
+              mon.peek(lab["les_typed"])[0] == 0
               and mon.peek(lab["les_errors"])[0] == 0
               and mon.peek(lab["tod_on"])[0] == 0
-              and mon.peek(c["MET_RUN"])[0] == 0,
+              and mon.peek(c["MET_RUN"])[0] == 1,
               "typed=%d err=%d tod=%d run=%d" % (
                   mon.peek(lab["les_typed"])[0], mon.peek(lab["les_errors"])[0],
                   mon.peek(lab["tod_on"])[0], mon.peek(c["MET_RUN"])[0]))
-        tap(mon, lab, by_name["space"])
-        wait_frames(mon, lab, 4)
         freeze_meteor(mon, lab, c)
         title = peek_chars(mon, cell_addr(c, 0, c["MET_TITLE_COL"]),
                            c["MET_TITLE_LEN"])
@@ -1912,7 +1912,7 @@ def main():
         f_cell = by_name["F"]["cells"][0][0]
         j_cell = by_name["J"]["cells"][0][0]
         check("lesson_ready",
-              prompt == b"PRESS SPACE TO BEGIN"
+              prompt == b"START TYPING WHEN READY"
               and mon.peek(lab["les_on"])[0] == 0
               and mon.peek(lab["tod_on"])[0] == 0
               and mon.peek(lab["les_typed"])[0] == 0
@@ -1924,31 +1924,27 @@ def main():
                   mon.peek(lab["les_typed"])[0], mon.peek(lab["les_errors"])[0],
                   mon.peek(c["SCREEN"] + f_cell)[0],
                   mon.peek(c["SCREEN"] + j_cell)[0]))
-        tap(mon, lab, by_name["A"])
-        tap(mon, lab, by_name["B"])
-        prompt = peek_chars(mon, cell_addr(
-            c, c["HUD_ROW"], c["READY_COL"]), c["READY_LEN"])
-        check("lesson_ready_key",
-              mon.peek(lab["les_typed"])[0] == 0
-              and mon.peek(lab["les_errors"])[0] == 0
-              and mon.peek(lab["tod_on"])[0] == 0
-              and mon.peek(lab["les_on"])[0] == 0
-              and prompt == b"PRESS SPACE TO BEGIN",
-              "typed=%d err=%d tod=%d on=%d %r" % (
-                  mon.peek(lab["les_typed"])[0], mon.peek(lab["les_errors"])[0],
-                  mon.peek(lab["tod_on"])[0], mon.peek(lab["les_on"])[0], prompt))
-        tap(mon, lab, by_name["space"])
+        # The first key is the first character of the drill: graded,
+        # and the clock starts on it. Lesson 1 opens on "f".
+        tap(mon, lab, by_name["F"])
         wait_frames(mon, lab, 4)
-        check("lesson_begun",
+        hud_left = peek_chars(mon, cell_addr(c, c["HUD_ROW"], 0), 4)
+        check("lesson_first_key",
               mon.peek(lab["les_on"])[0] == 1
-              and mon.peek(lab["tod_on"])[0] == 0
-              and mon.peek(lab["les_typed"])[0] == 0,
-              "on=%d tod=%d typed=%d" % (
+              and mon.peek(lab["tod_on"])[0] == 1
+              and mon.peek(lab["les_typed"])[0] == 1
+              and mon.peek(lab["les_errors"])[0] == 0
+              and hud_left == b"TIME",
+              "on=%d tod=%d typed=%d err=%d %r" % (
                   mon.peek(lab["les_on"])[0], mon.peek(lab["tod_on"])[0],
-                  mon.peek(lab["les_typed"])[0]))
+                  mon.peek(lab["les_typed"])[0], mon.peek(lab["les_errors"])[0],
+                  hud_left))
         hud = peek_chars(mon, cell_addr(c, c["HUD_ROW"], 0), 30)
+        # The clock is already running from the first key, so the time
+        # and speed are live; the layout and the accuracy are fixed.
         check("hud_row",
-              hud == b"TIME 0:00   WPM   0   ACC 100%",
+              re.fullmatch(rb"TIME \d:\d\d   WPM +\d+   ACC 100%", hud)
+              is not None,
               "got %r" % hud)
 
         kb_off = c["KB_ROW"] * 40
@@ -1986,7 +1982,8 @@ def main():
         check("lesson_text",
               shown == lesson_text[:c["LES_W"]].encode(),
               "got %r" % shown)
-        cur = mon.peek(cell_addr(c, c["LES_CUR_ROW"], c["LES_COL"]))[0]
+        # The first "f" is typed, so the cursor sits under the second.
+        cur = mon.peek(cell_addr(c, c["LES_CUR_ROW"], c["LES_COL"] + 1))[0]
         check("lesson_cursor", cur == c["CURSOR_CH"], "cell=%d" % cur)
         fkey = by_name["F"]
         f_glyph = mon.peek(c["SCREEN"] + fkey["cells"][0][0])[0]
@@ -2081,8 +2078,6 @@ def main():
         # cell white. The right key then turns the typed cell green.
         want = gen_lessons.grade(
             len(lesson_text) + 1, len(lesson_text), 1, 10, 1)
-        tap(mon, lab, by_name["space"])
-        wait_frames(mon, lab, 4)
         typed0 = mon.peek(lab["les_typed"])[0]
         err0 = mon.peek(lab["les_errors"])[0]
         tap(mon, lab, by_name["B"])

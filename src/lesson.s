@@ -128,8 +128,9 @@ lesson_open:
 @out:   rts
 
 ; lesson_event: A is the event. BACK leaves without a result.
-; Delete and Return are not part of a drill. Until SPACE, nothing
-; else is counted and the clock stays off.
+; Delete and Return are not part of a drill. In READY the first glyph
+; leaves READY and is then typed and graded like any other: it is the
+; first character of the drill, and lesson_type starts the clock on it.
 lesson_event:
         cmp #EV_BACK
         bne @del
@@ -142,14 +143,14 @@ lesson_event:
         bcs @out
         ldx les_on
         bne @type
-        cmp #32                 ; space screen code
-        bne @out
-        jmp ready_go
+        pha                     ; keep the glyph across ready_go
+        jsr ready_go
+        pla
 @type:  jmp lesson_type
 @out:   rts
 
-; ready_go: SPACE starts the drill. That space is not typed.
-; The clock still waits for the next glyph.
+; ready_go: the first key leaves READY. The prompt goes, the HUD and
+; the home-row bumps are redrawn; the caller types the key itself.
 ready_go:
         lda #1
         sta les_on
@@ -179,20 +180,38 @@ ready_clear:
         jmp paint_up
 @out:   rts
 
-; ready_prompt: "PRESS SPACE TO BEGIN" on the HUD row.
+; ready_prompt: "START TYPING WHEN READY" on the HUD row.
 ready_prompt:
-        lda #HUD_ROW
-        jsr blank_row
         lda #<ready_msg
         sta ptr
         lda #>ready_msg
         sta ptr + 1
-        lda #HUD_ROW
-        sta draw_row
         lda #READY_COL
         sta draw_col
         lda #READY_LEN
         sta draw_len
+        jmp ready_text
+
+; met_ready_prompt: "PRESS ANY KEY TO START" for Meteor Shower, which
+; has no text on screen to start typing before the first word falls.
+met_ready_prompt:
+        lda #<met_ready_msg
+        sta ptr
+        lda #>met_ready_msg
+        sta ptr + 1
+        lda #MET_READY_COL
+        sta draw_col
+        lda #MET_READY_LEN
+        sta draw_len
+        ; fall through
+
+; ready_text: ptr, draw_col and draw_len are set. Clear the HUD row and
+; draw the prompt there. blank_row keeps ptr and the draw_* cells.
+ready_text:
+        lda #HUD_ROW
+        jsr blank_row
+        lda #HUD_ROW
+        sta draw_row
         lda #COL_TITLE
         sta draw_ink
         lda #0
@@ -1701,7 +1720,9 @@ res_worst:
 res_go:
         .byte "RETURN CONTINUES"
 ready_msg:
-        .byte "PRESS SPACE TO BEGIN"
+        .byte "START TYPING WHEN READY"
+met_ready_msg:
+        .byte "PRESS ANY KEY TO START"
 hud_time:
         .byte "TIME"
 hud_wpm:

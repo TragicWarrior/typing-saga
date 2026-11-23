@@ -231,9 +231,12 @@ FLOP_Y          = 229
 COL_FLOP        = 1
 FLOP_MASK       = 31
 
-; "PRESS SPACE TO BEGIN" on the HUD row. 20 cells, centered.
-READY_COL       = 10
-READY_LEN       = 20
+; "START TYPING WHEN READY" on the HUD row. 23 cells, centered.
+READY_COL       = 8
+READY_LEN       = 23
+; Meteor Shower: "PRESS ANY KEY TO START". 22 cells, centered.
+MET_READY_COL   = 9
+MET_READY_LEN   = 22
 
 ; Map status. The play prompt is shortened so Q=QUIT fits at the right.
 ST_PLAY_LEN     = 12

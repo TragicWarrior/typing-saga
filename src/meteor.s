@@ -55,7 +55,7 @@ meteor_open:
         sta MET_KIND
         lda #SCR_GAME
         sta screen_id
-        jsr ready_prompt
+        jsr met_ready_prompt
         jsr screen_on
         jmp flush_queue
 
@@ -68,7 +68,7 @@ meteor_abort:
         jmp show_map
 
 ; meteor_event: A is the event. Glyphs type the active word.
-; SPACE leaves READY. That space is not typed, and the clock still
+; Any key leaves READY. That key is not typed, and the clock still
 ; waits for the first letter. Nothing falls before then.
 meteor_event:
         cmp #EV_BACK
@@ -78,8 +78,6 @@ meteor_event:
         bcs @out
         ldx MET_RUN
         bne @type
-        cmp #32                 ; space screen code
-        bne @out
         jmp met_begin
 @type:  pha
         jsr tod_start
