@@ -27,6 +27,14 @@ setup_vic:
         sta $d015
         rts
 
+; screen_off: blank the picture while a screen is rebuilt.
+; Bit 7 stays clear, so the raster compare remains line 250.
+; Sprites are not visible until screen_on.
+screen_off:
+        lda #D011_OFF
+        sta $d011
+        rts
+
 screen_on:
         lda #D011_ON
         sta $d011

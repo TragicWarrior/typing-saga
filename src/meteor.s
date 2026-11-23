@@ -9,6 +9,7 @@
 
 ; meteor_open: the game node. Zone 1 is one word, zone 2 is two.
 meteor_open:
+        jsr screen_off
         lda #0
         sta walk_on
         jsr trav_off
@@ -55,6 +56,7 @@ meteor_open:
         lda #SCR_GAME
         sta screen_id
         jsr ready_prompt
+        jsr screen_on
         jmp flush_queue
 
 ; meteor_abort: BACK. The stop is not passed and nothing is saved.

@@ -51,24 +51,37 @@ leave_map:
         sta walk_on
         lda map_node
         sta prog_node
-        jsr trav_off
-        jsr map_font_off
+        jsr save_face
         jsr stu_save
         jsr show_menu
         jmp disk_msg
 
 ; quit_map: Q. Save the student, then the title, so the next person
-; can pick themselves. It does not reset to BASIC.
+; can pick themselves. It does not reset to BASIC. The save runs
+; against a blank text frame, not the map charset in the text font.
 quit_map:
         lda #0
         sta walk_on
         lda map_node
         sta prog_node
-        jsr trav_off
-        jsr map_font_off
+        jsr save_face
         jsr stu_save
         jsr show_title
         jmp disk_msg
+
+; save_face: a finished black frame with the floppy, screen on.
+; DEN hides sprites, so the icon is shown only after the frame is
+; complete. The slow save then keeps that picture.
+save_face:
+        lda stu_on
+        beq @off
+        jsr disk_show
+        jsr screen_off
+        jsr face_main
+        jsr clear_display
+        jsr disk_show
+        jmp screen_on
+@off:   jmp screen_off
 
 ; load_zone: unpack prog_zone if that file is not already resident.
 ; The raster IRQ is off across KERNAL LOAD. The scan writes $DC00,
@@ -81,10 +94,8 @@ load_zone:
         bcc @out
         cmp #ZONE_MAPS + 1
         bcs @out
-        lda #0
-        sta $d01a
-        sei
         jsr disk_show
+        jsr iec_off
         ldx prog_zone
         jsr LOAD_MODULE
         ; load_module ends with cli. The raster enable is still off,
@@ -99,15 +110,9 @@ load_zone:
 @chr2:  ldx #MOD_CHR2
 @loadc: jsr LOAD_MODULE
         sei
-        jsr disk_hide
-        jsr restore_vic
         lda prog_zone
         sta zone_loaded
-        lda #$ff
-        sta $d019
-        lda #1                  ; (1 << 0), raster IRQ back on
-        sta $d01a
-        cli
+        jmp iec_on
 @out:   rts
 
 ; restore_vic: KERNAL LOAD rewrites the bank bits in $DD00.
@@ -129,10 +134,12 @@ restore_vic:
 ; so the next lesson result is not titled METEOR. screen_id is set before
 ; the sprite is placed, so the feet land on the panel.
 show_map:
+        jsr screen_off
         lda #0
         sta walk_on
         sta MET_RUN
         sta MET_KIND
+        ; screen_id before the sprite, so the feet land on the panel.
         lda #SCR_MAP
         sta screen_id
         jsr map_font_on
@@ -143,6 +150,7 @@ show_map:
         jsr stand_at_node
         jsr map_status
         jsr trav_on
+        jsr screen_on
         jmp flush_queue
 
 ; map_font_on: screen $8400, font $A000, multicolor traveller.
@@ -190,6 +198,13 @@ plain_palette:
         lda #MC2
         sta $d023
         rts
+
+; face_main: text font, plain colours, sprite 1 off.
+; Called while the display is blank, before the new screen is drawn.
+face_main:
+        jsr map_font_off
+        jsr plain_palette
+        jmp trav_off
 
 ; copy_map: 1000 screen bytes and 1000 colour bytes from the image.
 copy_map:
@@ -278,6 +293,29 @@ node_open:
         dex
         cmp prog_passed,x
         beq @yes
+        bcc @yes
+        clc
+        rts
+@yes:   sec
+        rts
+
+; node_through: carry set when a path may leave this node.
+; Start and the tunnel stay waypoints. A lesson, the game, or the
+; gate may be left only after it is passed (pass index strictly
+; below the number already passed). The frontier itself is open
+; but not a waypoint, so the only steps off it are back.
+node_through:
+        ldy #NODE_TYPE
+        lda (ptr),y
+        cmp #NT_START
+        beq @yes
+        cmp #NT_TUNNEL
+        beq @yes
+        ldy #NODE_PASS
+        lda (ptr),y
+        ldx prog_zone
+        dex
+        cmp prog_passed,x
         bcc @yes
         clc
         rts
@@ -574,7 +612,23 @@ map_dir:
         pla
         sta ptr
         bcc @out
-        lda #1
+        ; Off an unpassed stop, the neighbour has to be a waypoint
+        ; (already passed, or the start, or the tunnel).
+        jsr node_through
+        bcs @take
+        lda ptr
+        pha
+        lda ptr + 1
+        pha
+        ldx path_nodes
+        jsr node_addr
+        jsr node_through
+        pla
+        sta ptr + 1
+        pla
+        sta ptr
+        bcc @out
+@take:  lda #1
         sta path_n
         lda #0
         sta path_i
@@ -667,9 +721,14 @@ build_path:
         lda tmp
         cmp walk_goal
         beq @found
+        ; An unpassed stop can be the goal. It is not a waypoint,
+        ; so a click past the frontier finds no path and does nothing.
         ldx tmp
         jsr node_addr
-        ldy #NODE_N
+        jsr node_through
+        bcs @walk
+        jmp @pop
+@walk:  ldy #NODE_N
         lda #4
         sta walk_mark
 @dir:   lda (ptr),y
@@ -1074,9 +1133,12 @@ bar_lesson:
 @quit:  jmp bar_quit
 
 ; enter_node: the stop the traveller is standing on.
+; A locked stop is not entered. Return does nothing there.
 enter_node:
         ldx map_node
         jsr node_addr
+        jsr node_open
+        bcc @out
         ldy #NODE_TYPE
         lda (ptr),y
         cmp #NT_LESSON
@@ -1097,15 +1159,15 @@ enter_node:
 ; test. The zone file holds the text. BACK does not pass the stop.
 show_lesson:
 show_gate:
+        jsr screen_off
         lda #0
         sta walk_on
-        jsr trav_off
-        jsr map_font_off
-        jsr plain_palette
+        jsr face_main
         jsr copy_screen
         jsr copy_color
         jsr draw_legends
         jsr lesson_open
+        jsr screen_on
         jmp flush_queue
 
 ; show_game: Meteor Shower. Passing it uses the lesson result screen.
@@ -1115,11 +1177,10 @@ show_game:
 ; show_tunnel: zones that are open and have a map file. The menu
 ; widget draws them. Picking one loads that map at its start.
 show_tunnel:
+        jsr screen_off
         lda #0
         sta walk_on
-        jsr trav_off
-        jsr map_font_off
-        jsr plain_palette
+        jsr face_main
         jsr clear_display
         lda #<tun_title
         sta ptr
@@ -1179,6 +1240,7 @@ show_tunnel:
         sta screen_id
         jsr draw_items
         jsr draw_back_hint
+        jsr screen_on
         jmp flush_queue
 
 ; tunnel_go: the highlighted zone. prog_node NODE_NONE picks its start.

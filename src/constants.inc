@@ -221,6 +221,9 @@ KEY_Q           = 62
 ; about 4 Hz on a 1541.
 FLOP_FLAG       = $0334
 FLOP_COUNT      = $0335
+; Eight matrix bytes saved across a transfer. $033C is the tape
+; buffer; tape is unused, so the last two bytes may sit there.
+KEY_SNAP        = $0336
 FLOP_SLOT       = 3
 FLOP_DATA       = $80C0
 FLOP_X          = 320

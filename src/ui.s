@@ -235,8 +235,8 @@ flush_queue:
         rts
 
 show_title:
-        jsr trav_off
-        jsr plain_palette
+        jsr screen_off
+        jsr face_main
         jsr clear_display
         lda #<ui_title
         sta ptr
@@ -270,11 +270,12 @@ show_title:
         sta menu_count
         lda #SCR_TITLE
         sta screen_id
+        jsr screen_on
         jmp flush_queue
 
 show_menu:
-        jsr trav_off
-        jsr plain_palette
+        jsr screen_off
+        jsr face_main
         jsr clear_display
         lda #<ui_title
         sta ptr
@@ -329,11 +330,12 @@ show_menu:
         sta screen_id
         jsr draw_items
         jsr draw_back_hint
+        jsr screen_on
         jmp flush_queue
 
 show_settings:
-        jsr trav_off
-        jsr plain_palette
+        jsr screen_off
+        jsr face_main
         jsr clear_display
         lda #<ui_set_name
         sta ptr
@@ -388,11 +390,14 @@ show_settings:
         sta screen_id
         jsr draw_items
         jsr draw_back_hint
+        jsr screen_on
         jmp flush_queue
 
 ; show_type: the stage-1 lesson picture. BACK returns to the menu.
 ; Entering again copies the blank picture, so a previous attempt is gone.
 show_type:
+        jsr screen_off
+        jsr face_main
         jsr copy_screen
         jsr copy_color
         lda #0
@@ -404,6 +409,7 @@ show_type:
         lda #SCR_TYPE
         sta screen_id
         jsr draw_back_hint
+        jsr screen_on
         jmp flush_queue
 
 ; nav_event: A is an event and the current screen is not the typer.

@@ -994,11 +994,21 @@ def check_meteor(disk, lab, c, by_name, check):
             check("meteor_z2", False, "abort did not reach the map")
             return
 
-        mon.poke_many([(lab["prog_zone"], 2)])
+        # The picture is still zone 1. Return will not enter a stop
+        # zone 2 has not opened, so this counter matches the game's
+        # pass index for the length of the visit.
+        z2_passed = mon.peek(lab["prog_passed"] + 1)[0]
+        mon.poke_many([
+            (lab["prog_zone"], 2),
+            (lab["prog_passed"] + 1, game["pass"]),
+        ])
         if not enter_meteor(mon, lab, c, by_name, game_i):
             check("meteor_z2", False,
                   "id=%d" % mon.peek(lab["screen_id"])[0])
-            mon.poke_many([(lab["prog_zone"], 1)])
+            mon.poke_many([
+                (lab["prog_zone"], 1),
+                (lab["prog_passed"] + 1, z2_passed),
+            ])
             return
         quota = mon.peek(c["MET_QUOTA"])[0]
         limit = mon.peek(c["MET_MAX"])[0]
@@ -1020,7 +1030,10 @@ def check_meteor(disk, lab, c, by_name, check):
                 break
         tap(mon, lab, by_name["stop"])
         back = wait_sid(mon, lab, c["SCR_MAP"], timeout=8)
-        mon.poke_many([(lab["prog_zone"], 1)])
+        mon.poke_many([
+            (lab["prog_zone"], 1),
+            (lab["prog_passed"] + 1, z2_passed),
+        ])
         check("meteor_z2",
               quota == c["MET_Z2_QUOTA"]
               and limit == 2
@@ -1609,6 +1622,21 @@ def main():
                   got,
                   None if saved is None else saved["node"],
                   save_err))
+        q_title = peek_chars(mon, cell_addr(
+            c, c["TITLE_NAME_ROW"], c["TITLE_NAME_COL"]), c["TITLE_NAME_LEN"])
+        q_ink = cell_ink(mon, c, c["TITLE_NAME_ROW"], c["TITLE_NAME_COL"])
+        check("map_q_title",
+              (mon.peek(0xD018)[0] & 0xFE) == c["D018_VALUE"]
+              and vic_color(mon, 0xD021) == c["BG"]
+              and vic_color(mon, 0xD022) == c["MC1"]
+              and vic_color(mon, 0xD023) == c["MC2"]
+              and (mon.peek(0xD015)[0] & 2) == 0
+              and q_title == b"TYPING SAGA"
+              and q_ink == c["COL_TITLE"],
+              "d018=%02x bg=%d mc=%d,%d d015=%02x %r ink=%d" % (
+                  mon.peek(0xD018)[0], vic_color(mon, 0xD021),
+                  vic_color(mon, 0xD022), vic_color(mon, 0xD023),
+                  mon.peek(0xD015)[0], q_title, q_ink))
         tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["return"])
@@ -1686,6 +1714,35 @@ def main():
               and open_bar[:len(open_text)] == open_text,
               "node=%s sprite %d,%d bar=%r" % (
                   got, mon.peek(0xD002)[0], mon.peek(0xD003)[0], open_bar))
+        # Lesson 1 counts as passed. Toward lesson 3 the traveller
+        # stops on lesson 2. Return on locked lesson 3 stays on the map.
+        passed_was = mon.peek(lab["prog_passed"])[0]
+        mon.poke_many([(lab["prog_passed"], 1)])
+        key, shift = edge_key(z1, lesson_i, _lock_i)
+        tap(mon, lab, by_name[key], shift=shift)
+        got = wait_node(mon, lab, _lock_i)
+        l3_i, _l3 = node_named(z1, gen_map.LESSON, 3)
+        key, shift = edge_key(z1, _lock_i, l3_i)
+        tap(mon, lab, by_name[key], shift=shift)
+        went = wait_node(mon, lab, l3_i, timeout=2)
+        check("walk_frontier",
+              got == _lock_i and went == _lock_i
+              and mon.peek(lab["screen_id"])[0] == c["SCR_MAP"],
+              "at2=%s toward3=%s id=%d" % (
+                  got, went, mon.peek(lab["screen_id"])[0]))
+        mon.poke_many([(lab["map_node"], l3_i)])
+        tap(mon, lab, by_name["return"])
+        check("locked_return",
+              mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
+              and mon.peek(lab["map_node"])[0] == l3_i,
+              "id=%d node=%d" % (
+                  mon.peek(lab["screen_id"])[0],
+                  mon.peek(lab["map_node"])[0]))
+        mon.poke_many([
+            (lab["prog_passed"], passed_was),
+            (lab["map_node"], lesson_i),
+            (lab["prog_node"], lesson_i),
+        ])
         tap(mon, lab, by_name["return"])
         title = peek_chars(mon, cell_addr(c, c["TITLE_ROW"], c["TITLE_NAME_COL"]), 8)
         les_hint = peek_chars(mon, cell_addr(

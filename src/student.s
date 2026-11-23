@@ -34,6 +34,7 @@ scan_n:         .res 1
 dos_dig:        .res 1
 flop_hold:      .res 1          ; test: leave sprite 2 on after the access
 flop_seen:      .res 1          ; latched when the icon was shown
+dir_ok:         .res 1          ; 1 = roster RAM matches the disk names
 
 .segment "RODATA"
 
@@ -63,17 +64,40 @@ CHROUT  = $FFD2
 READST  = $FFB7
 
 ; iec_off: the keyboard scan must not touch $DC00 during a transfer.
+; The held matrix is copied first. KERNAL leaves $DC00 looking
+; already down, which would swallow the next Return.
 iec_off:
         lda #0
         sta $d01a
         sei
+        ldx #0
+@snap:  lda matrix_held,x
+        sta KEY_SNAP,x
+        inx
+        cpx #8
+        bne @snap
         rts
 
 ; iec_on: KERNAL LOAD and OPEN rewrite the VIC bank. Put it back,
-; then let the raster IRQ run again. The floppy goes away with it.
+; restore the matrix from before the bus, then let the raster IRQ
+; run again. The floppy goes away with it. A key that was already
+; down stays "already held", so the Return that started this access
+; does not fire again. A key that went down during the icon and is
+; still down becomes one edge after the two-frame debounce.
 iec_on:
         jsr disk_hide
         jsr restore_vic
+        ldx #0
+@rest:  lda KEY_SNAP,x
+        sta matrix_now,x
+        sta matrix_prev,x
+        sta matrix_held,x
+        sta matrix_old,x
+        lda #0
+        sta matrix_edge,x
+        inx
+        cpx #8
+        bne @rest
         lda #$ff
         sta $d019
         lda #(1 << 0)           ; 1, raster IRQ
@@ -135,8 +159,13 @@ disk_hide:
         rts
 
 ; flop_tick: flip sprite 2 every 32 bytes. A, X, and Y come back.
+; The VIC bank is put back on every byte. Serial bits of $DD00 stay.
 flop_tick:
         pha
+        lda $dd00
+        and #$fc
+        ora #VIC_BANK_BITS      ; 1, bank 2
+        sta $dd00
         lda FLOP_FLAG
         beq @out
         inc FLOP_COUNT
@@ -331,7 +360,10 @@ stu_note:
 @out:   rts
 
 ; disk_fail: disk_code is on screen and carry is set for the caller.
+; The roster may be stale, so the next who's-typing reads the directory.
 disk_fail:
+        lda #0
+        sta dir_ok
         lda disk_code
         bne @have
         lda #DOS_NODISK
@@ -378,8 +410,16 @@ stu_save:
 
 ; stu_catalog: fill the roster and rename the first orphan .TN.
 ; Eight passes cover eight leftovers. A failed rename stops the loop.
+; A second visit skips the directory when dir_ok is set. A new name
+; or a disk error clears that flag.
 stu_catalog:
+        lda dir_ok
+        beq @read
         lda #0
+        sta disk_err
+        clc
+        rts
+@read:  lda #0
         sta disk_err
         sta scan_n
         jsr disk_show
@@ -399,6 +439,8 @@ stu_catalog:
         jmp @again
 @done:  lda #0
         sta disk_err
+        lda #1
+        sta dir_ok
         jsr iec_close
         jsr iec_on
         clc
@@ -1075,14 +1117,27 @@ copy_sel:
 @out:   rts
 
 ; show_who: read the disk, then the list. A disk error still draws
-; New student so the screen is not a blank dead end.
+; New student so the screen is not a blank dead end. The floppy is
+; on a finished black frame while the directory is read. A repeat
+; visit (dir_ok) only redraws the roster.
 show_who:
-        jsr trav_off
-        jsr plain_palette
+        lda dir_ok
+        bne @fast
+        jsr disk_show
+        jsr screen_off
+        jsr face_main
         jsr clear_display
+        jsr disk_show
+        jsr screen_on
         jsr stu_catalog
+        jmp @paint
+@fast:  jsr screen_off
+        jsr face_main
+@paint: jsr screen_off
+        jsr clear_display
         jsr draw_who
         jsr draw_back_hint
+        jsr screen_on
         jsr disk_msg
         jmp flush_queue
 
@@ -1169,8 +1224,8 @@ who_pick:
 
 ; show_name: empty buffer. DEL works here; a lesson still ignores it.
 show_name:
-        jsr trav_off
-        jsr plain_palette
+        jsr screen_off
+        jsr face_main
         jsr clear_display
         lda #0
         sta name_len
@@ -1207,6 +1262,7 @@ show_name:
         sta screen_id
         jsr draw_name
         jsr draw_stop_hint
+        jsr screen_on
         jmp flush_queue
 
 ; name_event: letters, digits, space, and a period. Anything else
@@ -1276,7 +1332,9 @@ name_accept:
         lda #ERR_TAKEN
         sta disk_err
         jmp disk_msg
-@make:  jsr stu_fresh
+@make:  lda #0
+        sta dir_ok              ; the new file is not in the roster yet
+        jsr stu_fresh
         jsr stu_save
         bcc @menu
         lda #0

@@ -319,7 +319,10 @@ lesson_finish:
 ; lesson_commit: Return or BACK from the results. Best stars are kept.
 ; A passing attempt on the next stop opens the following zone.
 lesson_commit:
-        jsr log_attempt
+        lda stu_on
+        beq @note
+        jsr disk_show
+@note:  jsr log_attempt
         jsr stu_note
         ldx map_node
         jsr node_addr
@@ -1230,7 +1233,8 @@ div16:
 
 ; show_result: gross, accuracy, the next star, errors, and the worst keys.
 show_result:
-        jsr plain_palette
+        jsr screen_off
+        jsr face_main
         jsr clear_display
         lda #0
         sta menu_count
@@ -1338,6 +1342,7 @@ show_result:
         lda #SCR_RESULT
         sta screen_id
         jsr draw_back_hint
+        jsr screen_on
         jmp flush_queue
 
 ; label_at: clock_dig is the low pointer. X is the high byte.

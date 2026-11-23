@@ -135,6 +135,11 @@ do_decrunch:
 get_crunched_byte:
         lda FLOP_FLAG
         beq @byte
+        ; Bank 2 stays put. Bits 0-1 are the bank; serial bits stay.
+        lda $dd00
+        and #$fc
+        ora #VIC_BANK_BITS      ; 1, bank 2
+        sta $dd00
         inc FLOP_COUNT
         lda FLOP_COUNT
         and #FLOP_MASK          ; 31, a toggle every 32 bytes

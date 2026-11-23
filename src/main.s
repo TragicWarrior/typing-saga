@@ -108,9 +108,12 @@ main:
         lda #$36
         sta $01
         jsr clear_bss
+        ldx #0
         lda #0
-        sta FLOP_FLAG
-        sta FLOP_COUNT
+@cass:  sta FLOP_FLAG,x
+        inx
+        cpx #10                 ; flag, count, and the 8 snap bytes
+        bne @cass
         lda #DBG_IDLE
         sta dbg_row
         jsr setup_vic
