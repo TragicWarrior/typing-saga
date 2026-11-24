@@ -2170,7 +2170,8 @@ def main():
         check("shot_typed", shot(mon, typed_png), typed_png)
         res_hint = peek_chars(mon, cell_addr(
             c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
-        check("result_b_hint", res_hint == b"SHIFT+B = BACK", repr(res_hint))
+        # The results screen has no back hint; RETURN CONTINUES is enough.
+        check("result_no_hint", res_hint.strip(b" \x00") == b"", repr(res_hint))
         tap(mon, lab, by_name["B"])
         passed_ink = mon.peek(
             c["COLORRAM"] + lesson["row"] * 40 + lesson["col"])[0] & 15

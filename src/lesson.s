@@ -1360,7 +1360,8 @@ show_result:
         jsr draw_target
         lda #SCR_RESULT
         sta screen_id
-        jsr draw_back_hint
+        ; No back hint: "RETURN CONTINUES" already says how to leave, and
+        ; BACK commits the result the same way Return does.
         jsr screen_on
         jmp flush_queue
 
