@@ -13,7 +13,7 @@ ui_pc:          .byte "Mimic PC layout (default)"
 ui_c64:         .byte "Use C64 layout"
 ui_back:        .byte "Back"
 ui_back_hint:   .byte "SHIFT+B = BACK"
-ui_b_hint:      .byte "B = BACK"
+ui_b_hint:      .byte "SHIFT+B = BACK"
 
 .segment "CODE"
 
@@ -134,7 +134,7 @@ draw_items:
         jmp mark_layout
 @out:   rts
 
-; draw_back_hint: "B = BACK" on the bottom row.
+; draw_back_hint: "SHIFT+B = BACK" on the bottom row (plain B also works there).
 ; draw_back_row: the same line on the row in A.
 ; draw_stop_hint / draw_stop_row: "SHIFT+B = BACK" on a typing screen.
 ; Meteor's own hint already owns the bottom row, so it passes the row above.

@@ -1502,7 +1502,7 @@ def main():
         check("shot_who", shot(mon, os.path.join(shots, "09_who.png")))
         bhint = peek_chars(mon, cell_addr(
             c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
-        check("who_b_hint", bhint == b"B = BACK", repr(bhint))
+        check("who_b_hint", bhint == b"SHIFT+B = BACK", repr(bhint))
         check("disk_icon_on",
               flop_at_corner(mon, c) and mon.peek(lab["flop_seen"])[0] == 1,
               "d015=%02x d010=%02x x=%d y=%d ptr=%d seen=%d" % (
@@ -1554,7 +1554,7 @@ def main():
               "d015=%02x" % mon.peek(0xD015)[0])
         bhint = peek_chars(mon, cell_addr(
             c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
-        check("menu_b_hint", bhint == b"B = BACK", repr(bhint))
+        check("menu_b_hint", bhint == b"SHIFT+B = BACK", repr(bhint))
         tap(mon, lab, by_name["B"])
         check("menu_b",
               mon.peek(lab["screen_id"])[0] == c["SCR_WHO"],
@@ -1648,7 +1648,7 @@ def main():
               and mon.peek(lab["layout_mode"])[0] == 1
               and mon.peek(lab["screen_id"])[0] == c["SCR_SETTINGS"]
               and (back_hi & 128) != 0
-              and hint == b"B = BACK",
+              and hint == b"SHIFT+B = BACK",
               "mark %d %d sel=%d mode=%d hi=%d hint=%r" % (
                   mark0, mark1, mon.peek(lab["menu_sel"])[0],
                   mon.peek(lab["layout_mode"])[0], back_hi, hint))
@@ -2170,7 +2170,7 @@ def main():
         check("shot_typed", shot(mon, typed_png), typed_png)
         res_hint = peek_chars(mon, cell_addr(
             c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
-        check("result_b_hint", res_hint == b"B = BACK", repr(res_hint))
+        check("result_b_hint", res_hint == b"SHIFT+B = BACK", repr(res_hint))
         tap(mon, lab, by_name["B"])
         passed_ink = mon.peek(
             c["COLORRAM"] + lesson["row"] * 40 + lesson["col"])[0] & 15
@@ -2204,7 +2204,7 @@ def main():
               "id=%d %r %r" % (mon.peek(lab["screen_id"])[0], meadow, other))
         tun_hint = peek_chars(mon, cell_addr(
             c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
-        check("tunnel_b_hint", tun_hint == b"B = BACK", repr(tun_hint))
+        check("tunnel_b_hint", tun_hint == b"SHIFT+B = BACK", repr(tun_hint))
         tap(mon, lab, by_name["B"])
         check("tunnel_b",
               mon.peek(lab["screen_id"])[0] == c["SCR_MAP"],

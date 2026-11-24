@@ -204,8 +204,8 @@ SET_BACK_LEN    = 4
 BACK_HINT_ROW   = 24
 BACK_HINT_COL   = 13
 BACK_HINT_LEN   = 14
-B_HINT_COL      = 16
-B_HINT_LEN      = 8
+B_HINT_COL      = 13
+B_HINT_LEN      = 14
 MET_BACK_ROW    = 23
 
 ; B and Q are matrix indexes (row * 8 + column), so shift and layout
