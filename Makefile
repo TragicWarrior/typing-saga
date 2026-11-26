@@ -43,7 +43,7 @@ $(GEN)/metwords.inc: tools/gen_words.py data/words.txt | $(GEN)
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/map.s $(SRC)/lesson.s $(SRC)/meteor.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/sprite.bin $(GEN)/traveller.bin $(GEN)/floppy.bin $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc $(GEN)/metwords.inc | $(BUILD)
+$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/map.s $(SRC)/lesson.s $(SRC)/meteor.s $(SRC)/teacher.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/sprite.bin $(GEN)/traveller.bin $(GEN)/floppy.bin $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc $(GEN)/metwords.inc | $(BUILD)
 	$(CA65) --cpu 6502 -g -I $(SRC) -o $@ $(SRC)/main.s
 
 $(BUILD)/zone1.o: $(SRC)/zone.s $(SRC)/constants.inc $(GEN)/zone1.bin map.cfg | $(BUILD)
@@ -82,10 +82,13 @@ $(BUILD)/chr1.exo: $(BUILD)/chr1.prg
 $(BUILD)/chr2.exo: $(BUILD)/chr2.prg
 	$(EXOMIZER) mem -q $< -o $@
 
-$(BUILD)/main.prg: $(BUILD)/main.o main.cfg
-	$(LD65) -C main.cfg -o $@ -m $(BUILD)/main.map -Ln $(BUILD)/main.lbl $<
+$(BUILD)/main.prg $(BUILD)/teach.prg &: $(BUILD)/main.o main.cfg
+	$(LD65) -C main.cfg -o $(BUILD)/main.prg -m $(BUILD)/main.map -Ln $(BUILD)/main.lbl $<
 
 $(BUILD)/main.exo: $(BUILD)/main.prg
+	$(EXOMIZER) mem -q $< -o $@
+
+$(BUILD)/teach.exo: $(BUILD)/teach.prg
 	$(EXOMIZER) mem -q $< -o $@
 
 $(GEN)/pack.inc: $(BUILD)/main.exo tools/pack_info.py $(SRC)/constants.inc | $(GEN)
@@ -109,7 +112,7 @@ $(BUILD)/boot.o: $(SRC)/boot.s $(SRC)/constants.inc $(BUILD)/loader.bin | $(BUIL
 $(BUILD)/boot.prg: $(BUILD)/boot.o boot.cfg
 	$(LD65) -C boot.cfg -o $@ -m $(BUILD)/boot.map -Ln $(BUILD)/boot.lbl $<
 
-$(BUILD)/typingsaga.d64: $(BUILD)/boot.prg $(BUILD)/main.exo $(BUILD)/zone1.exo $(BUILD)/zone2.exo $(BUILD)/chr1.exo $(BUILD)/chr2.exo
+$(BUILD)/typingsaga.d64: $(BUILD)/boot.prg $(BUILD)/main.exo $(BUILD)/zone1.exo $(BUILD)/zone2.exo $(BUILD)/chr1.exo $(BUILD)/chr2.exo $(BUILD)/teach.exo
 	rm -f $@
 	$(C1541) -format "typing saga,ts" d64 $@ \
 	  -write $(BUILD)/boot.prg "typing saga" \
@@ -117,7 +120,8 @@ $(BUILD)/typingsaga.d64: $(BUILD)/boot.prg $(BUILD)/main.exo $(BUILD)/zone1.exo 
 	  -write $(BUILD)/zone1.exo "zone1" \
 	  -write $(BUILD)/zone2.exo "zone2" \
 	  -write $(BUILD)/chr1.exo "z1chr" \
-	  -write $(BUILD)/chr2.exo "z2chr" >/dev/null
+	  -write $(BUILD)/chr2.exo "z2chr" \
+	  -write $(BUILD)/teach.exo "teach" >/dev/null
 
 run: $(BUILD)/typingsaga.d64
 	./play.sh

@@ -29,7 +29,10 @@
 ;   $9000-$9FFF  VIC character ROM (CPU RAM if BASIC is out; not for the VIC)
 ;   $A000-$A7FF  this zone's map charset. Nothing else uses it. The VIC
 ;                sees RAM here. load_module unpacks z1chr / z2chr in place.
-;   $A800-$BFFF  unused
+;   $A800-$AFFD  unused
+;   $AFFE-$AFFF  packed load word for the TEACH module
+;   $B000-$BDFF  TEACH module, unpacked by load_module (code and text)
+;   $BE00-$BFFF  teacher BSS
 ;   $C000-       resident loader. Later modules call load_module here.
 ;   $D800-$DBE7  colour RAM
 ;
@@ -43,6 +46,7 @@ SCREEN          = $8400
 FONT            = $8800
 COLORRAM        = $D800
 MAIN_ENTRY      = $0801
+TEACH_BASE      = $B000
 LOADER          = $C000
 
 ; VIC mode. D016_MODE is multicolor (bit 4) and 40 columns (bit 3).
@@ -153,6 +157,9 @@ SCR_RESULT      = 9
 SCR_WHO         = 10
 SCR_NAME        = 11
 SCR_ROLE        = 12
+SCR_PW          = 13
+SCR_TLIST       = 14
+SCR_REVIEW      = 15
 
 ; 1351 in control port 1. Bits 7-6 of $DC00 select the SID pot mux:
 ; 01 is port 1, 10 is port 2. $7F keeps bits 5-0 high (no extra row)
@@ -208,6 +215,10 @@ ROLE_TITLE_COL  = 14
 ROLE_TITLE_LEN  = 12
 ROLE_STUDENT_LEN = 7
 ROLE_TEACHER_LEN = 7
+; Teacher placeholder screen, standing in for the student list.
+TEACH_TITLE_ROW = 2
+TEACH_TITLE_COL = 14
+TEACH_TITLE_LEN = 12
 BACK_HINT_ROW   = 24
 BACK_HINT_COL   = 13
 BACK_HINT_LEN   = 14
@@ -257,6 +268,7 @@ MOD_ZONE1       = 1
 MOD_ZONE2       = 2
 MOD_CHR1        = 3
 MOD_CHR2        = 4
+MOD_TEACH       = 5
 
 ; Map screen: font at $A000. Every other screen stores D018_VALUE.
 MAP_D018        = $18

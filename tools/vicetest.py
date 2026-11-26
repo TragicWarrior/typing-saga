@@ -1387,7 +1387,8 @@ def main():
                  "les_errors", "dbg_time", "dbg_secs", "name_len",
                  "sess_n", "sess_log", "sess_prior", "sess_keys",
                  "sessions", "pc_plain", "stu_name",
-                 "les_on", "les_typed", "tod_on", "flop_hold", "flop_seen"):
+                 "les_on", "les_typed", "tod_on", "flop_hold", "flop_seen",
+                 "teach_loaded", "stu_on"):
         if name not in lab:
             raise SystemExit("label file has no %s" % name)
     c = consts.load()
@@ -1513,13 +1514,43 @@ def main():
         check("shot_role", shot(mon, os.path.join(shots, "11_role.png")))
 
         # The mouse drives the role menu: a hover moves the highlight,
-        # a click on it picks. Student is item 0.
-        poke_mouse(mon, lab, 36, 84, 0)
+        # a click on it picks.
+        mx = c["MENU_ITEM_COL"] * 8 + 4
+        ty = c["MENU_ITEM1_ROW"] * 8 + 4
+        sy = c["MENU_ITEM0_ROW"] * 8 + 4
+        poke_mouse(mon, lab, mx, ty, 0)
         check("role_hover", mon.peek(lab["menu_sel"])[0] == 1,
               "sel=%d" % mon.peek(lab["menu_sel"])[0])
-        poke_mouse(mon, lab, 36, 68, 0)
-        poke_mouse(mon, lab, 36, 68, 1)
-        poke_mouse(mon, lab, 36, 68, 0)
+        teach_body = open(
+            os.path.join(ROOT, "build", "teach.prg"), "rb").read()[2:]
+        poke_mouse(mon, lab, mx, ty, 1)
+        poke_mouse(mon, lab, mx, ty, 0)
+        tid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
+        tcode = bytes(mon.peek(c["TEACH_BASE"], len(teach_body)))
+        title = peek_chars(mon, cell_addr(
+            c, c["TEACH_TITLE_ROW"], c["TEACH_TITLE_COL"]),
+            c["TEACH_TITLE_LEN"])
+        check("teach_module",
+              tid == c["SCR_TLIST"]
+              and mon.peek(lab["teach_loaded"])[0] == 1
+              and tcode == teach_body
+              and title == b"TEACHER MODE",
+              "id=%d loaded=%d n=%d %r" % (
+                  tid, mon.peek(lab["teach_loaded"])[0],
+                  len(teach_body), title))
+        check("teach_floppy", mon.peek(lab["flop_seen"])[0] == 1,
+              "seen=%d" % mon.peek(lab["flop_seen"])[0])
+        tap(mon, lab, by_name["B"], shift=1)
+        check("teach_back_role",
+              mon.peek(lab["screen_id"])[0] == c["SCR_ROLE"]
+              and mon.peek(lab["stu_on"])[0] == 0,
+              "id=%d on=%d" % (
+                  mon.peek(lab["screen_id"])[0],
+                  mon.peek(lab["stu_on"])[0]))
+        # Student is item 0. The click lands on the roster.
+        poke_mouse(mon, lab, mx, sy, 0)
+        poke_mouse(mon, lab, mx, sy, 1)
+        poke_mouse(mon, lab, mx, sy, 0)
         check("role_mouse",
               mon.peek(lab["screen_id"])[0] == c["SCR_WHO"],
               "id=%d" % mon.peek(lab["screen_id"])[0])

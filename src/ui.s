@@ -448,9 +448,26 @@ show_role:
         jsr screen_on
         jmp flush_queue
 
-; role_teacher: the teacher path, once its module loads.
+; role_teacher: load the teacher module, then hand over to it.
 role_teacher:
-        rts
+        jsr load_teach
+        jmp teach_start
+
+; load_teach: unpack the TEACH module if it is not already resident.
+; The raster IRQ is off across KERNAL LOAD, the quiet-bus shape of
+; load_zone. $C003 is the loader's jump slot.
+load_teach:
+        lda teach_loaded
+        bne @out
+        jsr disk_show
+        jsr iec_off
+        ldx #MOD_TEACH
+        jsr LOAD_MODULE
+        sei
+        lda #1
+        sta teach_loaded
+        jmp iec_on
+@out:   rts
 
 ; show_type: the stage-1 lesson picture. BACK returns to the menu.
 ; Entering again copies the blank picture, so a previous attempt is gone.
@@ -595,8 +612,11 @@ nav_back:
         bne @name
         jmp show_role
 @name:  cmp #SCR_NAME
-        bne @map
+        bne @tlist
         jmp show_who
+@tlist: cmp #SCR_TLIST
+        bne @map
+        jmp teach_logout
 @map:   cmp #SCR_MAP
         bne @away
         jmp leave_map

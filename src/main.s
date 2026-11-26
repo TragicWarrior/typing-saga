@@ -96,6 +96,7 @@ bfs_par:        .res 9
 tunnel_id:      .res 4
 dbg_pass:       .res 1
 dbg_stars:      .res 1
+teach_loaded:   .res 1          ; TEACH module is resident at $B000
 
 .segment "CODE"
 
@@ -210,6 +211,7 @@ clear_bss:
 .include "student.s"
 .include "print.s"
 .include "meteor.s"
+.include "teacher.s"
 
 .segment "RODATA"
 
