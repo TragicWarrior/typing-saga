@@ -100,12 +100,15 @@ poll_meteor:
         lda MET_RUN
         bne @go
         rts
-@go:    lda frames
+; One read of frames. Two reads lose a tick when the raster IRQ lands
+; between them, and a main loop in phase with the raster can land
+; there every frame, so the words never fall.
+@go:    ldx frames
+        txa
         sec
         sbc MET_MARK
         sta clock_hi
-        lda frames
-        sta MET_MARK
+        stx MET_MARK
         lda clock_hi
         beq @hud
         clc
