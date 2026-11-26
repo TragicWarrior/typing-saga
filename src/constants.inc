@@ -219,6 +219,40 @@ ROLE_TEACHER_LEN = 7
 TEACH_TITLE_ROW = 2
 TEACH_TITLE_COL = 14
 TEACH_TITLE_LEN = 12
+; Teacher password, TEACHER.PW on the disk. 16 bytes: version, length,
+; the 12 folded bytes walked with a running add, a sum check over
+; +0..+13, a zero. A folded byte is the PETSCII letter or digit,
+; $20 where there is none. Not security, just not plain text.
+PW_VER          = 1
+PW_MIN          = 4
+PW_MAX          = 12
+PW_FILE_SIZE    = 16
+PW_KEY          = $A7
+PW_STEP         = 29
+PW_BASE         = 11
+PW_SUM_OFF      = 14
+PW_MODE_ENTER   = 0
+PW_MODE_SET1    = 1
+PW_MODE_SET2    = 2
+PW_ROW          = 6
+PW_COL          = 4
+PW_OK_ROW       = 10
+PW_BACK_ROW     = 12
+PW_OK_LEN       = 2
+PW_BACK_LEN     = 4
+; Title, centered. (40 - len) / 2.
+PW_TITLE_LEN    = 16
+PW_TITLE_COL    = 12
+PW_SET_LEN      = 20
+PW_SET_COL      = 10
+PW_AGAIN_LEN    = 13
+PW_AGAIN_COL    = 13
+PW_FNAM_LEN     = 10
+; Row 22 messages, red.
+PW_WRONG_LEN    = 14
+PW_NOMATCH_LEN  = 13
+PW_SHORT_LEN    = 18
+PW_BADFILE_LEN  = 17
 BACK_HINT_ROW   = 24
 BACK_HINT_COL   = 13
 BACK_HINT_LEN   = 14

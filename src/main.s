@@ -165,8 +165,11 @@ handle_event:
         cpx #SCR_LESSON
         beq @lesson
         cpx #SCR_NAME
-        bne @game
+        bne @pw
         jmp name_event
+@pw:    cpx #SCR_PW
+        bne @game
+        jmp pw_event
 @game:  cpx #SCR_GAME
         bne @nav
         jmp meteor_event

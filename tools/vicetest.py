@@ -24,6 +24,7 @@ import gen_map
 import glyphs
 import keys
 import student
+import teacher_pw
 
 PORT = int(os.environ.get("VICE_PORT", "6610"))
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1388,7 +1389,7 @@ def main():
                  "sess_n", "sess_log", "sess_prior", "sess_keys",
                  "sessions", "pc_plain", "stu_name",
                  "les_on", "les_typed", "tod_on", "flop_hold", "flop_seen",
-                 "teach_loaded", "stu_on"):
+                 "teach_loaded", "stu_on", "pw_len", "pw_mode"):
         if name not in lab:
             raise SystemExit("label file has no %s" % name)
     c = consts.load()
@@ -1415,6 +1416,12 @@ def main():
         check("student_py", True)
     except SystemExit as exc:
         check("student_py", False, str(exc))
+        return 1
+    try:
+        teacher_pw._self_check()
+        check("teacher_pw_py", True)
+    except SystemExit as exc:
+        check("teacher_pw_py", False, str(exc))
         return 1
 
     with Emulator(disk, printer=True) as mon:
@@ -1525,16 +1532,16 @@ def main():
             os.path.join(ROOT, "build", "teach.prg"), "rb").read()[2:]
         poke_mouse(mon, lab, mx, ty, 1)
         poke_mouse(mon, lab, mx, ty, 0)
-        tid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
+        tid = wait_sid(mon, lab, c["SCR_PW"], timeout=30)
         tcode = bytes(mon.peek(c["TEACH_BASE"], len(teach_body)))
         title = peek_chars(mon, cell_addr(
-            c, c["TEACH_TITLE_ROW"], c["TEACH_TITLE_COL"]),
-            c["TEACH_TITLE_LEN"])
+            c, c["MENU_TITLE_ROW"], c["PW_SET_COL"]),
+            c["PW_SET_LEN"])
         check("teach_module",
-              tid == c["SCR_TLIST"]
+              tid == c["SCR_PW"]
               and mon.peek(lab["teach_loaded"])[0] == 1
               and tcode == teach_body
-              and title == b"TEACHER MODE",
+              and title == b"SET TEACHER PASSWORD",
               "id=%d loaded=%d n=%d %r" % (
                   tid, mon.peek(lab["teach_loaded"])[0],
                   len(teach_body), title))
@@ -1545,8 +1552,162 @@ def main():
               mon.peek(lab["screen_id"])[0] == c["SCR_ROLE"]
               and mon.peek(lab["stu_on"])[0] == 0,
               "id=%d on=%d" % (
+                   mon.peek(lab["screen_id"])[0],
+                   mon.peek(lab["stu_on"])[0]))
+        # Teacher picks a password. First run sets one: the entry is
+        # masked, two matching entries write the file, Back leaves.
+        bky = c["PW_BACK_ROW"] * 8 + 4
+        oky = c["PW_OK_ROW"] * 8 + 4
+        poke_mouse(mon, lab, mx, ty, 0)
+        poke_mouse(mon, lab, mx, ty, 1)
+        poke_mouse(mon, lab, mx, ty, 0)
+        sid = wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        ptitle = peek_chars(mon, cell_addr(
+            c, c["MENU_TITLE_ROW"], c["PW_SET_COL"]), c["PW_SET_LEN"])
+        check("pw_set_screen",
+              sid == c["SCR_PW"]
+              and mon.peek(lab["pw_mode"])[0] == c["PW_MODE_SET1"]
+              and ptitle == b"SET TEACHER PASSWORD",
+              "id=%d mode=%d %r" % (
+                  sid, mon.peek(lab["pw_mode"])[0], ptitle))
+        type_chars(mon, lab, by_name, "abc")
+        masked = peek_chars(mon, cell_addr(
+            c, c["PW_ROW"], c["PW_COL"]), 3)
+        check("pw_masked", masked == b"***", "%r" % masked)
+        tap(mon, lab, by_name["return"])
+        short = peek_chars(mon, cell_addr(
+            c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), c["PW_SHORT_LEN"])
+        check("pw_short",
+              mon.peek(lab["screen_id"])[0] == c["SCR_PW"]
+              and short == b"AT LEAST 4 LETTERS",
+              "id=%d %r" % (mon.peek(lab["screen_id"])[0], short))
+        tap(mon, lab, by_name["D"])
+        tap(mon, lab, by_name["return"])
+        again = peek_chars(mon, cell_addr(
+            c, c["MENU_TITLE_ROW"], c["PW_AGAIN_COL"]), c["PW_AGAIN_LEN"])
+        check("pw_set_again",
+              mon.peek(lab["screen_id"])[0] == c["SCR_PW"]
+              and mon.peek(lab["pw_mode"])[0] == c["PW_MODE_SET2"]
+              and again == b"TYPE IT AGAIN",
+              "id=%d mode=%d %r" % (
                   mon.peek(lab["screen_id"])[0],
-                  mon.peek(lab["stu_on"])[0]))
+                  mon.peek(lab["pw_mode"])[0], again))
+        type_chars(mon, lab, by_name, "wxyz")
+        tap(mon, lab, by_name["return"])
+        nomatch = peek_chars(mon, cell_addr(
+            c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), c["PW_NOMATCH_LEN"])
+        check("pw_mismatch",
+              mon.peek(lab["screen_id"])[0] == c["SCR_PW"]
+              and mon.peek(lab["pw_mode"])[0] == c["PW_MODE_SET1"]
+              and nomatch == b"DID NOT MATCH",
+              "id=%d mode=%d %r" % (
+                  mon.peek(lab["screen_id"])[0],
+                  mon.peek(lab["pw_mode"])[0], nomatch))
+        type_chars(mon, lab, by_name, "abcd")
+        tap(mon, lab, by_name["return"])
+        type_chars(mon, lab, by_name, "abcd")
+        tap(mon, lab, by_name["return"])
+        tid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
+        pw_blob = student.read_named(disk, "TEACHER.PW")
+        check("pw_set_ok",
+              tid == c["SCR_TLIST"] and teacher_pw.check(pw_blob, "abcd"),
+              "id=%d n=%d" % (tid, len(pw_blob)))
+        tap(mon, lab, by_name["B"], shift=1)
+        poke_mouse(mon, lab, mx, ty, 0)
+        poke_mouse(mon, lab, mx, ty, 1)
+        poke_mouse(mon, lab, mx, ty, 0)
+        esid = wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        check("pw_enter_screen",
+              esid == c["SCR_PW"]
+              and mon.peek(lab["pw_mode"])[0] == c["PW_MODE_ENTER"],
+              "id=%d mode=%d" % (esid, mon.peek(lab["pw_mode"])[0]))
+        poke_mouse(mon, lab, mx, bky, 0)
+        poke_mouse(mon, lab, mx, bky, 1)
+        poke_mouse(mon, lab, mx, bky, 0)
+        check("pw_click_back",
+              mon.peek(lab["screen_id"])[0] == c["SCR_ROLE"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+        poke_mouse(mon, lab, mx, ty, 0)
+        poke_mouse(mon, lab, mx, ty, 1)
+        poke_mouse(mon, lab, mx, ty, 0)
+        wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        type_chars(mon, lab, by_name, "wxyz")
+        tap(mon, lab, by_name["return"])
+        wrong = peek_chars(mon, cell_addr(
+            c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), c["PW_WRONG_LEN"])
+        check("pw_wrong",
+              mon.peek(lab["screen_id"])[0] == c["SCR_PW"]
+              and wrong == b"WRONG PASSWORD",
+              "id=%d %r" % (mon.peek(lab["screen_id"])[0], wrong))
+        type_chars(mon, lab, by_name, "abcd")
+        tap(mon, lab, by_name["return"])
+        check("pw_right",
+              wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
+              == c["SCR_TLIST"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+        tap(mon, lab, by_name["B"], shift=1)
+        poke_mouse(mon, lab, mx, ty, 0)
+        poke_mouse(mon, lab, mx, ty, 1)
+        poke_mouse(mon, lab, mx, ty, 0)
+        wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        type_chars(mon, lab, by_name, "abcd")
+        poke_mouse(mon, lab, mx, oky, 0)
+        poke_mouse(mon, lab, mx, oky, 1)
+        poke_mouse(mon, lab, mx, oky, 0)
+        check("pw_click_ok",
+              wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
+              == c["SCR_TLIST"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+        tap(mon, lab, by_name["B"], shift=1)
+        poke_mouse(mon, lab, mx, ty, 0)
+        poke_mouse(mon, lab, mx, ty, 1)
+        poke_mouse(mon, lab, mx, ty, 0)
+        wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        tap(mon, lab, by_name["B"])
+        pbc = peek_chars(mon, cell_addr(c, c["PW_ROW"], c["PW_COL"]), 1)
+        check("pw_plain_b",
+              mon.peek(lab["screen_id"])[0] == c["SCR_PW"]
+              and pbc == b"*"
+              and mon.peek(lab["pw_len"])[0] == 1,
+              "id=%d %r len=%d" % (
+                  mon.peek(lab["screen_id"])[0], pbc,
+                  mon.peek(lab["pw_len"])[0]))
+        tap(mon, lab, by_name["B"], shift=1)
+        poke_mouse(mon, lab, mx, ty, 0)
+        poke_mouse(mon, lab, mx, ty, 1)
+        poke_mouse(mon, lab, mx, ty, 0)
+        wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        poke_mouse(mon, lab, 160, 100, 2)
+        poke_mouse(mon, lab, 160, 100, 0)
+        check("pw_right_button",
+              mon.peek(lab["screen_id"])[0] == c["SCR_ROLE"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+        reset_disk = os.path.join(ROOT, "build", "pw-reset.d64")
+        shutil.copyfile(disk, reset_disk)
+        subprocess.run(
+            ["c1541", reset_disk, "-delete", "teacher.pw"], check=True)
+        global PORT
+        saved_port = PORT
+        PORT = saved_port + 1
+        try:
+            with Emulator(reset_disk, printer=True) as rmon:
+                check("pw_reset_boot", wait_ready(rmon, lab) is True)
+                tap(rmon, lab, by_name["return"])
+                poke_mouse(rmon, lab, mx, ty, 0)
+                poke_mouse(rmon, lab, mx, ty, 1)
+                poke_mouse(rmon, lab, mx, ty, 0)
+                rsid = wait_sid(rmon, lab, c["SCR_PW"], timeout=30)
+                rtitle = peek_chars(rmon, cell_addr(
+                    c, c["MENU_TITLE_ROW"], c["PW_SET_COL"]),
+                    c["PW_SET_LEN"])
+                check("pw_reset",
+                      rsid == c["SCR_PW"]
+                      and rmon.peek(lab["pw_mode"])[0] == c["PW_MODE_SET1"]
+                      and rtitle == b"SET TEACHER PASSWORD",
+                      "id=%d mode=%d %r" % (
+                          rsid, rmon.peek(lab["pw_mode"])[0], rtitle))
+        finally:
+            PORT = saved_port
         # Student is item 0. The click lands on the roster.
         poke_mouse(mon, lab, mx, sy, 0)
         poke_mouse(mon, lab, mx, sy, 1)

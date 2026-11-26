@@ -551,7 +551,8 @@ nav_click:
         cmp #SCR_TITLE
         bne @item
         jmp show_role
-@item:  jsr pointer_on_sel
+@item:  jsr nav_point           ; a still pointer is the pick too
+        jsr pointer_on_sel
         bcc @out
         jmp activate
 @out:   rts
@@ -612,8 +613,11 @@ nav_back:
         bne @name
         jmp show_role
 @name:  cmp #SCR_NAME
-        bne @tlist
+        bne @pw
         jmp show_who
+@pw:    cmp #SCR_PW
+        bne @tlist
+        jmp show_role
 @tlist: cmp #SCR_TLIST
         bne @map
         jmp teach_logout
@@ -636,12 +640,19 @@ nav_back:
 activate:
         lda screen_id
         cmp #SCR_ROLE
-        bne @menu
+        bne @pw
         lda menu_sel
         beq @student
         jmp role_teacher
 @student:
         jmp show_who
+@pw:    cmp #SCR_PW
+        bne @menu
+        lda menu_sel
+        beq @pw_submit
+        jmp show_role
+@pw_submit:
+        jmp pw_submit
 @menu:  cmp #SCR_MENU
         bne @set
         lda menu_sel

@@ -257,14 +257,17 @@ on_press:
         jmp queue_ev
 @out:   rts
 
-; typing_screen: Z is set on name entry, a drill, the gate, and Meteor.
-; Those screens type a B. Every other screen treats B as BACK.
-; The gate shares the lesson screen. The stage-1 picture does not.
+; typing_screen: Z is set on name entry, the password, a drill, the
+; gate, and Meteor. Those screens type a B. Every other screen treats
+; B as BACK. The gate shares the lesson screen. The stage-1 picture
+; does not.
 typing_screen:
         lda screen_id
         cmp #SCR_NAME
         beq @yes
         cmp #SCR_LESSON
+        beq @yes
+        cmp #SCR_PW
         beq @yes
         cmp #SCR_GAME
 @yes:   rts
