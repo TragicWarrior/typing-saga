@@ -785,6 +785,10 @@ def check_student_disk(disk, lab, c, by_name, check):
             check("recover_boot", False, str(ready))
             return
         tap(mon, lab, by_name["return"])
+        check("recover_role",
+              mon.peek(lab["screen_id"])[0] == c["SCR_ROLE"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+        tap(mon, lab, by_name["return"])
         ada = peek_chars(mon, cell_addr(
             c, c["WHO_ROW0"], c["MENU_ITEM_COL"]), 3)
         check("recover_who",
@@ -948,6 +952,7 @@ def check_meteor(disk, lab, c, by_name, check):
         if ready is not True:
             check("meteor_boot", False, str(ready))
             return
+        tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["return"])
@@ -1490,6 +1495,50 @@ def main():
             (lab["flop_seen"], 0),
         ])
         tap(mon, lab, by_name["return"])
+        role_title = peek_chars(mon, cell_addr(
+            c, c["MENU_TITLE_ROW"], c["ROLE_TITLE_COL"]),
+            c["ROLE_TITLE_LEN"])
+        stud = peek_chars(mon, cell_addr(
+            c, c["MENU_ITEM0_ROW"], c["MENU_ITEM_COL"]), c["ROLE_STUDENT_LEN"])
+        teach = peek_chars(mon, cell_addr(
+            c, c["MENU_ITEM1_ROW"], c["MENU_ITEM_COL"]), c["ROLE_TEACHER_LEN"])
+        check("role_screen",
+              mon.peek(lab["screen_id"])[0] == c["SCR_ROLE"]
+              and mon.peek(lab["menu_sel"])[0] == 0
+              and role_title == b"WHO ARE YOU?"
+              and stud == b"Student" and teach == b"Teacher",
+              "id=%d sel=%d %r %r %r" % (
+                  mon.peek(lab["screen_id"])[0],
+                  mon.peek(lab["menu_sel"])[0], role_title, stud, teach))
+        check("shot_role", shot(mon, os.path.join(shots, "11_role.png")))
+
+        # The mouse drives the role menu: a hover moves the highlight,
+        # a click on it picks. Student is item 0.
+        poke_mouse(mon, lab, 36, 84, 0)
+        check("role_hover", mon.peek(lab["menu_sel"])[0] == 1,
+              "sel=%d" % mon.peek(lab["menu_sel"])[0])
+        poke_mouse(mon, lab, 36, 68, 0)
+        poke_mouse(mon, lab, 36, 68, 1)
+        poke_mouse(mon, lab, 36, 68, 0)
+        check("role_mouse",
+              mon.peek(lab["screen_id"])[0] == c["SCR_WHO"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+
+        # Back steps down: who to role, role to the title.
+        tap(mon, lab, by_name["B"], shift=1)
+        check("who_back_role",
+              mon.peek(lab["screen_id"])[0] == c["SCR_ROLE"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+        tap(mon, lab, by_name["B"], shift=1)
+        check("role_back_title",
+              mon.peek(lab["screen_id"])[0] == c["SCR_TITLE"]
+              and (mon.peek(0xD018)[0] & 0xFE) == c["D018_VALUE"]
+              and vic_color(mon, 0xD021) == c["BG"],
+              "id=%d d018=%02x bg=%d" % (
+                  mon.peek(lab["screen_id"])[0], mon.peek(0xD018)[0],
+                  vic_color(mon, 0xD021)))
+        tap(mon, lab, by_name["return"])
+        tap(mon, lab, by_name["return"])
         who = peek_chars(mon, cell_addr(
             c, c["MENU_TITLE_ROW"], c["WHO_TITLE_COL"]), c["WHO_TITLE_LEN"])
         newbie = peek_chars(mon, cell_addr(
@@ -1785,6 +1834,7 @@ def main():
                   mon.peek(0xD018)[0], vic_color(mon, 0xD021),
                   vic_color(mon, 0xD022), vic_color(mon, 0xD023),
                   mon.peek(0xD015)[0], q_title, q_ink))
+        tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["return"])
         tap(mon, lab, by_name["return"])

@@ -15,7 +15,8 @@
 ;   $0400-$07BF  main BSS. clear_bss wipes four pages, including the
 ;                meteor state at $07C0-$07F2. $07F3-$07FE stays free,
 ;                ahead of the packed load word at $07FF.
-;   $0801-       MAIN, unpacked in place. Code, font image, screen image.
+;   $0801-$5FFF  MAIN, unpacked in place. Code, font image, screen image.
+;                ld65 fails the build at $6000, where the zone map lands.
 ;   $6000-$77FF  zone map unpacked by load_module (screen, colour, graph)
 ;   $8000-$83FF  sprite images in the VIC bank
 ;   $8000-$803F  sprite 0, the mouse pointer (64-byte slot)
@@ -151,6 +152,7 @@ SCR_MAP         = 8
 SCR_RESULT      = 9
 SCR_WHO         = 10
 SCR_NAME        = 11
+SCR_ROLE        = 12
 
 ; 1351 in control port 1. Bits 7-6 of $DC00 select the SID pot mux:
 ; 01 is port 1, 10 is port 2. $7F keeps bits 5-0 high (no extra row)
@@ -201,6 +203,11 @@ MENU_PRINT_LEN  = 17
 SET_PC_LEN      = 25
 SET_C64_LEN     = 14
 SET_BACK_LEN    = 4
+; Role screen, between title and who's typing. Items ride the menu rows.
+ROLE_TITLE_COL  = 14
+ROLE_TITLE_LEN  = 12
+ROLE_STUDENT_LEN = 7
+ROLE_TEACHER_LEN = 7
 BACK_HINT_ROW   = 24
 BACK_HINT_COL   = 13
 BACK_HINT_LEN   = 14

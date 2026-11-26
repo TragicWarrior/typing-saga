@@ -8,6 +8,9 @@ ui_press:       .byte "PRESS RETURN OR CLICK"
 ui_start:       .byte "Start"
 ui_settings:    .byte "Settings"
 ui_print:       .byte "Print report card"
+ui_who_you:     .byte "WHO ARE YOU?"
+ui_student:     .byte "Student"
+ui_teacher:     .byte "Teacher"
 ui_set_name:    .byte "SETTINGS"
 ui_pc:          .byte "Mimic PC layout (default)"
 ui_c64:         .byte "Use C64 layout"
@@ -393,6 +396,62 @@ show_settings:
         jsr screen_on
         jmp flush_queue
 
+; show_role: who is at the keyboard. Student goes on to who's typing,
+; teacher waits for the teacher screen.
+show_role:
+        jsr screen_off
+        jsr face_main
+        jsr clear_display
+        lda #<ui_who_you
+        sta ptr
+        lda #>ui_who_you
+        sta ptr + 1
+        lda #MENU_TITLE_ROW
+        sta draw_row
+        lda #ROLE_TITLE_COL
+        sta draw_col
+        lda #ROLE_TITLE_LEN
+        sta draw_len
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda #2
+        sta menu_count
+        lda #0
+        sta menu_sel
+        lda #<ui_student
+        sta menu_lo
+        lda #>ui_student
+        sta menu_hi
+        lda #ROLE_STUDENT_LEN
+        sta menu_len
+        lda #MENU_ITEM0_ROW
+        sta menu_row
+        lda #MENU_ITEM_COL
+        sta menu_col
+        lda #<ui_teacher
+        sta menu_lo + 1
+        lda #>ui_teacher
+        sta menu_hi + 1
+        lda #ROLE_TEACHER_LEN
+        sta menu_len + 1
+        lda #MENU_ITEM1_ROW
+        sta menu_row + 1
+        lda #MENU_ITEM_COL
+        sta menu_col + 1
+        lda #SCR_ROLE
+        sta screen_id
+        jsr draw_items
+        jsr draw_back_hint
+        jsr screen_on
+        jmp flush_queue
+
+; role_teacher: the teacher path, once its module loads.
+role_teacher:
+        rts
+
 ; show_type: the stage-1 lesson picture. BACK returns to the menu.
 ; Entering again copies the blank picture, so a previous attempt is gone.
 show_type:
@@ -466,15 +525,15 @@ nav_down:
 nav_ok:
         lda screen_id
         cmp #SCR_TITLE
-        beq @who
+        beq @role
         jmp activate
-@who:   jmp show_who
+@role:  jmp show_role
 
 nav_click:
         lda screen_id
         cmp #SCR_TITLE
         bne @item
-        jmp show_who
+        jmp show_role
 @item:  jsr pointer_on_sel
         bcc @out
         jmp activate
@@ -523,7 +582,10 @@ nav_point:
 
 nav_back:
         lda screen_id
-        cmp #SCR_MENU
+        cmp #SCR_ROLE
+        bne @menu
+        jmp show_title
+@menu:  cmp #SCR_MENU
         bne @set
         jmp show_who
 @set:   cmp #SCR_SETTINGS
@@ -531,7 +593,7 @@ nav_back:
         jmp show_menu
 @who:   cmp #SCR_WHO
         bne @name
-        jmp show_title
+        jmp show_role
 @name:  cmp #SCR_NAME
         bne @map
         jmp show_who
@@ -553,7 +615,14 @@ nav_back:
 ; activate: Return, or a click that landed on the highlight.
 activate:
         lda screen_id
-        cmp #SCR_MENU
+        cmp #SCR_ROLE
+        bne @menu
+        lda menu_sel
+        beq @student
+        jmp role_teacher
+@student:
+        jmp show_who
+@menu:  cmp #SCR_MENU
         bne @set
         lda menu_sel
         beq @map
