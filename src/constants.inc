@@ -260,6 +260,7 @@ THOME_TITLE_COL = 16
 THOME_TITLE_LEN = 7
 THOME_STUDENTS_LEN = 8
 THOME_PW_LEN      = 15
+TLIST_BACK_LEN  = 4             ; "Back", the teacher list's last row
 BACK_HINT_ROW   = 24
 BACK_HINT_COL   = 13
 BACK_HINT_LEN   = 14

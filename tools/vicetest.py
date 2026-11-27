@@ -1716,10 +1716,27 @@ def check_teacher_pwchange(disk, lab, c, by_name, check):
         check("pwchange_set1",
               mon.peek(lab["screen_id"])[0] == c["SCR_PW"]
               and mon.peek(lab["pw_mode"])[0] == c["PW_MODE_SET1"]
-              and set1 == b"SET TEACHER PASSWORD",
+              and set1 == b"NEW TEACHER PASSWORD",
               "id=%d mode=%d %r" % (
                   mon.peek(lab["screen_id"])[0],
                   mon.peek(lab["pw_mode"])[0], set1))
+        # Back (the STOP key on an entry screen) leaves the change: home
+        # again, the file untouched, and Change password opens again.
+        tap(mon, lab, by_name["stop"])
+        sid = wait_sid(mon, lab, c["SCR_THOME"], timeout=15)
+        blob = student.read_named(rdisk, "TEACHER.PW")
+        check("pwchange_back",
+              sid == c["SCR_THOME"] and mon.peek(lab["pw_change"])[0] == 0
+              and teacher_pw.check(blob, "abcd"),
+              "id=%d change=%d" % (sid, mon.peek(lab["pw_change"])[0]))
+        # Cursor keys + Return this time: down to Change password.
+        tap(mon, lab, by_name["cud"])
+        tap(mon, lab, by_name["return"])
+        sid = wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        check("pwchange_keys",
+              sid == c["SCR_PW"] and mon.peek(lab["pw_change"])[0] == 1
+              and mon.peek(lab["pw_mode"])[0] == c["PW_MODE_SET1"],
+              "id=%d change=%d" % (sid, mon.peek(lab["pw_change"])[0]))
         # Mismatch: the second entry differs -> DID NOT MATCH, stay SET1.
         type_chars(mon, lab, by_name, "pqrs")
         tap(mon, lab, by_name["return"])
@@ -1760,6 +1777,18 @@ def check_teacher_pwchange(disk, lab, c, by_name, check):
         check("pwchange_file",
               teacher_pw.check(blob, "wxyz") and not teacher_pw.check(blob, "abcd"),
               "TEACHER.PW is not wxyz")
+        pws = [e["name"] for e in student.entries(open(rdisk, "rb").read())
+               if e["name"].upper() == "TEACHER.PW"]
+        check("pwchange_one_file", len(pws) == 1, "%r" % pws)
+        # Students, then the back key on the list (SHIFT+B) -> home.
+        click(mon, c["WHO_ROW0"])
+        sid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
+        tap(mon, lab, by_name["B"], shift=1)
+        check("pwchange_tlist_backkey",
+              sid == c["SCR_TLIST"]
+              and wait_sid(mon, lab, c["SCR_THOME"], timeout=15)
+              == c["SCR_THOME"],
+              "tlist=%d id=%d" % (sid, mon.peek(lab["screen_id"])[0]))
         # Log out, then log back in with the new password.
         click(mon, c["WHO_ROW0"] + 4)
         wait_sid(mon, lab, c["SCR_ROLE"], timeout=15)

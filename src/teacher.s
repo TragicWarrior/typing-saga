@@ -181,7 +181,7 @@ draw_tlist:
         sta menu_lo,x
         lda #>ui_back
         sta menu_hi,x
-        lda #PW_BACK_LEN
+        lda #TLIST_BACK_LEN
         sta menu_len,x
         txa
         asl
@@ -1195,8 +1195,9 @@ pw_file_ok:
 @no:    clc
         rts
 
-; show_pw: the entry screen. Title by mode, the name hint, and the OK
-; and Back items. Every typed cell shows as a star.
+; show_pw: the entry screen. Title by mode (SET1 says NEW TEACHER
+; PASSWORD while pw_change is set), the name hint, and the OK and Back
+; items. Every typed cell shows as a star.
 show_pw:
         jsr screen_off
         jsr face_main
@@ -1206,10 +1207,18 @@ show_pw:
         beq @enter
         cmp #PW_MODE_SET1
         bne @again
+        lda pw_change
+        bne @new
         lda #<pw_set
         sta ptr
         lda #>pw_set
         sta ptr + 1
+        jmp @setcol
+@new:   lda #<pw_new
+        sta ptr
+        lda #>pw_new
+        sta ptr + 1
+@setcol:
         lda #PW_SET_COL
         sta draw_col
         lda #PW_SET_LEN
@@ -1542,6 +1551,8 @@ pw_enter:
         .byte "TEACHER PASSWORD"
 pw_set:
         .byte "SET TEACHER PASSWORD"
+pw_new:
+        .byte "NEW TEACHER PASSWORD"         ; PW_SET_LEN, same as pw_set
 pw_again:
         .byte "TYPE IT AGAIN"
 pw_ok:
