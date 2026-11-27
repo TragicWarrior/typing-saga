@@ -612,6 +612,19 @@ MSG_NOPRN_LEN   = 10
 LAY_PC_LEN      = 15
 LAY_C64_LEN     = 14
 
+; Teacher printed report. The stop label is padded to TP_LABEL_W; the
+; WPM and ACC labels carry their own spacing. tp_cr resets prn_n after
+; each line, so PRN_CAP applies per line, not over the whole page.
+TP_TITLE_LEN    = 18
+TP_STUDENT_LEN  = 8
+TP_SESSIONS_LEN = 9
+TP_LAYOUT_LEN   = 7
+TP_WPM_LEN      = 6
+TP_ACC_LEN      = 6
+TP_PASSED_LEN   = 7
+TP_STOPS_LEN    = 6
+TP_LABEL_W      = 10
+
 ; Letter grade of the session's best attempt. Both the gross WPM and the
 ; accuracy have to clear the line, same rule as the stars. A miss on
 ; the higher line can still earn the line below.

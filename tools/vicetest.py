@@ -1429,6 +1429,53 @@ def review_rows_expected(c, got):
     return out
 
 
+def teacher_page_expected(got, name):
+    """The printed student page, as VICE's ascii driver writes it: the
+    header, one block per zone with passed stops (the label padded to
+    ten, three star marks, best WPM and accuracy), and the PASSED total.
+    Mirrors tp_body in src/teacher.s. name is the loaded student name."""
+    lines = [
+        "TYPING SAGA SCORES",
+        "STUDENT " + name,
+        "SESSIONS %d" % got["sessions"],
+        "LAYOUT " + ("Mimic PC layout" if got["layout"] == 0
+                     else "Use C64 layout"),
+        "",
+    ]
+    total = 0
+    any_zone = False
+    for zi, zname in enumerate(("zone1", "zone2")):
+        built = gen_map.build(os.path.join(ROOT, "maps", zname + ".txt"))
+        scored = sorted(
+            (n for n in built["nodes"]
+             if n["type"] in (gen_map.LESSON, gen_map.GAME, gen_map.GATE)),
+            key=lambda n: n["pass"])
+        count = min(got["passed"][zi], len(scored))
+        if count == 0:
+            continue
+        any_zone = True
+        total += count
+        lines.append(built["name"])
+        for i in range(count):
+            node = scored[i]
+            k = zi * 8 + i
+            if node["type"] == gen_map.LESSON:
+                label = "LESSON %d" % node["number"]
+            elif node["type"] == gen_map.GAME:
+                label = "GAME"
+            else:
+                label = "TEST"
+            stars = "".join(
+                "*" if j < got["stars"][k] else "-" for j in range(3))
+            lines.append("%-10s%s  WPM %d  ACC %d" % (
+                label, stars, got["wpm"][k], got["acc"][k]))
+        lines.append("")
+    if not any_zone:
+        lines.append("NO LESSONS PASSED YET")
+    lines.append("PASSED %d STOPS" % total)
+    return "\n".join(lines)
+
+
 def check_teacher_review(disk, lab, c, by_name, check):
     """Teacher mode on the disk the suite leaves: ADA.TS with progress
     and TEACHER.PW (abcd, set by the pw_* checks). A copy gets an empty
@@ -1454,25 +1501,27 @@ def check_teacher_review(disk, lab, c, by_name, check):
         return
     image = open(rdisk, "rb").read()
     names = [e["name"][:-3].encode() for e in student.entries(image)
-             if e["name"].endswith(".TS")][:c["STU_SLOTS"]]
+              if e["name"].endswith(".TS")][:c["STU_SLOTS"]]
     mx = c["MENU_ITEM_COL"] * 8 + 4
+    ada_i = names.index(b"ADA")
+    name = names[ada_i].decode("latin1")
 
-    def click(row):
+    def click(m, row):
         y = row * 8 + 4
-        poke_mouse(mon, lab, mx, y, 0)
-        poke_mouse(mon, lab, mx, y, 1)
-        poke_mouse(mon, lab, mx, y, 0)
+        poke_mouse(m, lab, mx, y, 0)
+        poke_mouse(m, lab, mx, y, 1)
+        poke_mouse(m, lab, mx, y, 0)
 
     def row_bytes(row):
         return bytes(mon.peek(cell_addr(c, row, 0), 40))
 
-    with Emulator(rdisk) as mon:
+    with Emulator(rdisk, printer=True) as mon:
         ready = wait_ready(mon, lab)
         if ready is not True:
             check("teacher_review_boot", False, str(ready))
             return
         tap(mon, lab, by_name["return"])
-        click(c["MENU_ITEM1_ROW"])
+        click(mon, c["MENU_ITEM1_ROW"])
         sid = wait_sid(mon, lab, c["SCR_PW"], timeout=30)
         type_chars(mon, lab, by_name, "abcd")
         tap(mon, lab, by_name["return"])
@@ -1492,8 +1541,7 @@ def check_teacher_review(disk, lab, c, by_name, check):
               "id=%d %r want %r" % (sid, shown, want))
 
         # Click ADA. The review must match the file, row by row.
-        ada_i = names.index(b"ADA")
-        click(c["WHO_ROW0"] + 2 * ada_i)
+        click(mon, c["WHO_ROW0"] + 2 * ada_i)
         sid = wait_sid(mon, lab, c["SCR_REVIEW"], timeout=30)
         check("tlist_click", sid == c["SCR_REVIEW"], "id=%d" % sid)
         got = student.decode(ada_raw)
@@ -1513,14 +1561,31 @@ def check_teacher_review(disk, lab, c, by_name, check):
               "%r ink=%d" % (stars, star_ink))
         check("shot_review", shot(mon, os.path.join(
             ROOT, "build", "shots", "12_review.png")))
-        click(c["REV_BACK_ROW"])
+
+        # Print report: the printer banner on the still-up review screen.
+        click(mon, c["REV_PRINT_ROW"])
+        banner = b""
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            banner = peek_chars(mon, cell_addr(
+                c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), c["MSG_PRINTED_LEN"])
+            if banner == b"PRINTED":
+                break
+            time.sleep(0.05)
+        ink = cell_ink(mon, c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"])
+        check("tprint_ok",
+              mon.peek(lab["screen_id"])[0] == c["SCR_REVIEW"]
+              and banner == b"PRINTED" and ink == c["LES_OK"],
+              "id=%d %r ink=%d" % (
+                  mon.peek(lab["screen_id"])[0], banner, ink))
+        click(mon, c["REV_BACK_ROW"])
         sid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=15)
         check("review_click_back", sid == c["SCR_TLIST"], "id=%d" % sid)
 
         # The empty student says so.
         zed_i = names.index(b"ZED") if b"ZED" in names else -1
         if zed_i >= 0:
-            click(c["WHO_ROW0"] + 2 * zed_i)
+            click(mon, c["WHO_ROW0"] + 2 * zed_i)
             sid = wait_sid(mon, lab, c["SCR_REVIEW"], timeout=30)
             none = peek_chars(mon, cell_addr(
                 c, c["REV_TOP_ROW"], c["REV_LABEL_COL"]), c["REV_NONE_LEN"])
@@ -1532,11 +1597,54 @@ def check_teacher_review(disk, lab, c, by_name, check):
         else:
             check("review_empty", False, "ZED.TS not listed %r" % names)
 
-        click(c["WHO_ROW0"] + 2 * len(names))
+        click(mon, c["WHO_ROW0"] + 2 * len(names))
         sid = wait_sid(mon, lab, c["SCR_ROLE"], timeout=15)
         check("tlist_click_logout",
               sid == c["SCR_ROLE"] and mon.peek(lab["stu_on"])[0] == 0,
               "id=%d on=%d" % (sid, mon.peek(lab["stu_on"])[0]))
+
+    # The printer wrote the page when the channel closed at exit.
+    page_path = os.path.join(ROOT, "build", "print", "device4.txt")
+    try:
+        praw = open(page_path, "rb").read()
+    except OSError as exc:
+        check("tprint_page", False, str(exc))
+    else:
+        ptext = praw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        check("tprint_page",
+              ptext.decode("latin1").strip("\n")
+              == teacher_page_expected(got, name).strip("\n"),
+              repr(praw[:400]))
+
+    # No printer: the same click says NO PRINTER in red.
+    with Emulator(rdisk) as mon2:
+        ready = wait_ready(mon2, lab)
+        if ready is not True:
+            check("tprint_none", False, str(ready))
+        else:
+            tap(mon2, lab, by_name["return"])
+            click(mon2, c["MENU_ITEM1_ROW"])
+            wait_sid(mon2, lab, c["SCR_PW"], timeout=30)
+            type_chars(mon2, lab, by_name, "abcd")
+            tap(mon2, lab, by_name["return"])
+            sid = wait_sid(mon2, lab, c["SCR_TLIST"], timeout=30)
+            click(mon2, c["WHO_ROW0"] + 2 * ada_i)
+            sid = wait_sid(mon2, lab, c["SCR_REVIEW"], timeout=30)
+            click(mon2, c["REV_PRINT_ROW"])
+            missing = b""
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                missing = peek_chars(mon2, cell_addr(
+                    c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]),
+                    c["MSG_NOPRN_LEN"])
+                if missing == b"NO PRINTER":
+                    break
+                time.sleep(0.05)
+            ink = cell_ink(mon2, c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"])
+            check("tprint_none",
+                  sid == c["SCR_REVIEW"] and missing == b"NO PRINTER"
+                  and ink == c["LES_BAD"],
+                  "id=%d %r ink=%d" % (sid, missing, ink))
     check("teacher_no_save",
           student.read_named(rdisk, "ADA.TS") == ada_raw
           and student.read_named(rdisk, "ZED.TS") == zed_raw)

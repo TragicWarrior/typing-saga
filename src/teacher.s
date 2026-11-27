@@ -29,6 +29,8 @@ rv_kind:        .res 1               ; stop kind from stops.inc
 rv_num:         .res 1               ; lesson number from stops.inc
 rv_any:         .res 1               ; 1 once a zone has been drawn
 rv_j:           .res 1               ; star counter
+tp_pos:         .res 1               ; label chars printed, while padding
+tp_total:       .res 1               ; stops printed, for the PASSED line
 
 .segment "TCODE"
 
@@ -556,12 +558,260 @@ rv_items:
         sta screen_id
         jmp draw_items
 
-; review_pick: item 0 is Print report (task 5 fills it in), item 1 Back.
+; review_pick: item 0 is Print report, item 1 Back.
 review_pick:
         lda menu_sel
         beq @print
         jmp show_tlist
-@print: rts
+@print: jmp teach_print
+
+; teach_print: the review's Print report. Open the printer, send the
+; page, close it, and say PRINTED or NO PRINTER. The shape of
+; print_card in print.s.
+teach_print:
+        lda #0
+        sta print_err
+        sta prn_n
+        jsr iec_off
+        jsr prn_open
+        bcs @bad
+        jsr tp_body
+        bcs @bad
+        jsr prn_close
+        jsr iec_on
+        lda #<msg_printed
+        sta ptr
+        lda #>msg_printed
+        sta ptr + 1
+        lda #MSG_PRINTED_LEN
+        sta draw_len
+        lda #LES_OK
+        jsr prn_banner
+        jmp flush_queue
+@bad:   jsr prn_close
+        jsr iec_on
+        lda #<msg_noprn
+        sta ptr
+        lda #>msg_noprn
+        sta ptr + 1
+        lda #MSG_NOPRN_LEN
+        sta draw_len
+        lda #LES_BAD
+        jsr prn_banner
+        jmp flush_queue
+
+; tp_cr: a line end that also resets the per-job cap, so PRN_CAP
+; applies per line instead of over the whole report.
+tp_cr:
+        jsr prn_cr
+        lda #0
+        sta prn_n
+        rts
+
+; tp_body: the page. Carry set when a status bit or the cap tripped.
+tp_body:
+        lda #<tp_title
+        ldx #>tp_title
+        ldy #TP_TITLE_LEN
+        jsr prn_str
+        jsr tp_cr
+        lda #<tp_student
+        ldx #>tp_student
+        ldy #TP_STUDENT_LEN
+        jsr prn_str
+        lda #<stu_name
+        ldx #>stu_name
+        ldy name_len
+        jsr prn_str
+        jsr tp_cr
+        lda #<tp_sessions
+        ldx #>tp_sessions
+        ldy #TP_SESSIONS_LEN
+        jsr prn_str
+        lda sessions
+        sta div_n
+        lda sessions + 1
+        sta div_n + 1
+        jsr prn_u16
+        jsr tp_cr
+        lda #<tp_layout
+        ldx #>tp_layout
+        ldy #TP_LAYOUT_LEN
+        jsr prn_str
+        lda prog_layout
+        bne @c64
+        lda #<lay_pc
+        ldx #>lay_pc
+        ldy #LAY_PC_LEN
+        jmp @lay
+@c64:   lda #<lay_c64
+        ldx #>lay_c64
+        ldy #LAY_C64_LEN
+@lay:   jsr prn_str
+        jsr tp_cr
+        jsr tp_cr
+        jsr tp_zones
+        lda rv_any
+        bne @skip
+        lda #<rv_none
+        ldx #>rv_none
+        ldy #REV_NONE_LEN
+        jsr prn_str
+        jsr tp_cr
+@skip:  lda #<tp_passed
+        ldx #>tp_passed
+        ldy #TP_PASSED_LEN
+        jsr prn_str
+        lda tp_total
+        sta div_n
+        lda #0
+        sta div_n + 1
+        jsr prn_u16
+        lda #<tp_stops
+        ldx #>tp_stops
+        ldy #TP_STOPS_LEN
+        jsr prn_str
+        jsr tp_cr
+        lda print_err
+        bne @bad
+        clc
+        rts
+@bad:   sec
+        rts
+
+; tp_zones: the zone blocks and the blank line after each. tp_total
+; ends as the number of stops printed.
+tp_zones:
+        lda #0
+        sta rv_z
+        sta rv_any
+        sta tp_total
+@z:     ldx rv_z
+        lda prog_passed,x
+        beq @nz
+        cmp stop_count,x
+        bcc @f
+        lda stop_count,x
+@f:     sta rv_n
+        lda #1
+        sta rv_any
+        lda rv_z
+        beq @z1
+        lda #<zone_nm2
+        ldx #>zone_nm2
+        ldy #ZONE2_NAME_LEN
+        jmp @zn
+@z1:    lda #<zone_nm1
+        ldx #>zone_nm1
+        ldy #ZONE1_NAME_LEN
+@zn:    jsr prn_str
+        jsr tp_cr
+        lda #0
+        sta rv_i
+@s:     lda rv_i
+        cmp rv_n
+        bcs @ez
+        lda rv_z
+        asl
+        asl
+        asl
+        clc
+        adc rv_i
+        sta rv_k
+        jsr tp_stop
+        inc rv_i
+        jmp @s
+@ez:    jsr tp_cr
+        lda rv_n
+        clc
+        adc tp_total
+        sta tp_total
+@nz:    inc rv_z
+        lda rv_z
+        cmp #ZONE_MAPS
+        bcc @z
+        rts
+
+; tp_stop: one stop on a line: the label padded to TP_LABEL_W, three
+; star marks, then best WPM and best accuracy.
+tp_stop:
+        ldx rv_i
+        lda rv_z
+        bne @z2
+        lda stop_kind_z1,x
+        sta rv_kind
+        lda stop_num_z1,x
+        jmp @num
+@z2:    lda stop_kind_z2,x
+        sta rv_kind
+        lda stop_num_z2,x
+@num:   sta rv_num
+        lda rv_kind
+        cmp #NT_LESSON
+        bne @game
+        lda #<rv_lesson
+        ldx #>rv_lesson
+        ldy #REV_LESSON_LEN
+        jsr prn_str
+        lda #' '
+        jsr prn_ascii
+        lda rv_num
+        clc
+        adc #$30
+        jsr prn_ascii
+        lda #REV_LESSON_LEN + 2
+        jmp @pad
+@game:  cmp #NT_GAME
+        bne @test
+        lda #<rv_game
+        ldx #>rv_game
+        ldy #REV_KIND_LEN
+        jsr prn_str
+        lda #REV_KIND_LEN
+        jmp @pad
+@test:  lda #<rv_test
+        ldx #>rv_test
+        ldy #REV_KIND_LEN
+        jsr prn_str
+        lda #REV_KIND_LEN
+@pad:   sta tp_pos
+@sp:    lda tp_pos
+        cmp #TP_LABEL_W
+        bcs @stars
+        lda #' '
+        jsr prn_ascii
+        inc tp_pos
+        jmp @sp
+@stars: lda #0
+        sta rv_j
+@st:    ldx rv_k
+        lda rv_j
+        cmp prog_stars,x
+        bcc @on
+        lda #'-'
+        jmp @put
+@on:    lda #'*'
+@put:   jsr prn_ascii
+        inc rv_j
+        lda rv_j
+        cmp #REV_STARS
+        bcc @st
+        lda #<tp_wpm
+        ldx #>tp_wpm
+        ldy #TP_WPM_LEN
+        jsr prn_str
+        ldx rv_k
+        lda best_wpm,x
+        jsr prn_u8
+        lda #<tp_acc
+        ldx #>tp_acc
+        ldy #TP_ACC_LEN
+        jsr prn_str
+        ldx rv_k
+        lda best_acc,x
+        jsr prn_u8
+        jsr tp_cr
+        rts
 
 ; teach_logout: the teacher leaves. The roster closes, the role screen
 ; asks again.
@@ -1046,6 +1296,22 @@ rv_print:
         .byte "Print report"
 rv_none:
         .byte "NO LESSONS PASSED YET"
+tp_title:
+        .byte "TYPING SAGA SCORES"
+tp_student:
+        .byte "STUDENT "
+tp_sessions:
+        .byte "SESSIONS "
+tp_layout:
+        .byte "LAYOUT "
+tp_wpm:
+        .byte "  WPM "
+tp_acc:
+        .byte "  ACC "
+tp_passed:
+        .byte "PASSED "
+tp_stops:
+        .byte " STOPS"
 pw_fname:
         .byte "TEACHER.PW"
 pw_enter:
