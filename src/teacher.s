@@ -20,6 +20,8 @@ pw_flen:        .res 1
 pw_mode:        .res 1               ; PW_MODE_*
 pw_enc:         .res PW_FILE_SIZE    ; pw_encode output
 pw_file:        .res PW_FILE_SIZE    ; bytes read from TEACHER.PW
+pw_change:      .res 1               ; 1 while changing the password
+pw_ink:         .res 1               ; pw message ink: 0 red, 1 title
 rv_row:         .res 1               ; review row being drawn
 rv_z:           .res 1               ; zone index, 0-based
 rv_i:           .res 1               ; pass index within the zone
@@ -38,6 +40,8 @@ tp_total:       .res 1               ; stops printed, for the PASSED line
 ; missing sets one, present enters one, any other trouble says so on
 ; the role screen.
 teach_start:
+        lda #0
+        sta pw_change
         jsr pw_read
         bcc @enter
         cmp #DOS_MISSING
@@ -84,7 +88,7 @@ tlist_refresh:
         jmp flush_queue
 
 ; draw_tlist: "PICK A STUDENT", the roster rows, a page row (More... or
-; First page) when the list overflows, then Log out. An empty disk says
+; First page) when the list overflows, then Back. An empty disk says
 ; so on its own row.
 draw_tlist:
         lda #<tlist_title
@@ -173,11 +177,11 @@ draw_tlist:
         sta menu_col,x
         inc menu_count
         inx
-@out:   lda #<tlist_logout
+@out:   lda #<ui_back
         sta menu_lo,x
-        lda #>tlist_logout
+        lda #>ui_back
         sta menu_hi,x
-        lda #LOGOUT_LEN
+        lda #PW_BACK_LEN
         sta menu_len,x
         txa
         asl
@@ -210,7 +214,8 @@ draw_tlist:
 
 ; tlist_pick: a name row loads that student and opens the review. The
 ; page row (More... or First page, when present) changes page and
-; re-reads. The last row is Log out. A failed load says so and stays.
+; re-reads. The last row is Back, which returns to the teacher home.
+; A failed load says so and stays.
 tlist_pick:
         lda menu_sel
         cmp stu_n
@@ -219,12 +224,12 @@ tlist_pick:
         bne @haspage
         lda stu_skip
         bne @haspage
-        jmp @logout
+        jmp @home
 @haspage:
         lda menu_sel
         cmp stu_n
         beq @nav
-        jmp @logout
+        jmp @home
 @nav:   lda #0
         sta dir_ok          ; a page change re-reads, never reuses a page
         lda stu_more
@@ -237,7 +242,7 @@ tlist_pick:
         adc #STU_SLOTS
         sta stu_skip
         jmp tlist_refresh
-@logout: jmp teach_logout
+@home:  jmp show_thome
 @load:  jsr stu_load
         bcs @bad
         jmp show_review
@@ -895,6 +900,99 @@ teach_logout:
         sta stu_on
         jmp show_role
 
+; show_thome: the teacher's home. Students, Change password, Log out.
+; Ends at flush_queue like the other screens, so a jsr caller (the
+; changed-password notice) can draw after it returns.
+show_thome:
+        jsr screen_off
+        jsr face_main
+        jsr clear_display
+        lda #<thome_title
+        sta ptr
+        lda #>thome_title
+        sta ptr + 1
+        lda #MENU_TITLE_ROW
+        sta draw_row
+        lda #THOME_TITLE_COL
+        sta draw_col
+        lda #THOME_TITLE_LEN
+        sta draw_len
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda #3
+        sta menu_count
+        lda #0
+        sta menu_sel
+        lda #<thome_students
+        sta menu_lo
+        lda #>thome_students
+        sta menu_hi
+        lda #THOME_STUDENTS_LEN
+        sta menu_len
+        lda #WHO_ROW0
+        sta menu_row
+        lda #MENU_ITEM_COL
+        sta menu_col
+        lda #<thome_pw
+        sta menu_lo + 1
+        lda #>thome_pw
+        sta menu_hi + 1
+        lda #THOME_PW_LEN
+        sta menu_len + 1
+        lda #WHO_ROW0 + 2
+        sta menu_row + 1
+        lda #MENU_ITEM_COL
+        sta menu_col + 1
+        lda #<tlist_logout
+        sta menu_lo + 2
+        lda #>tlist_logout
+        sta menu_hi + 2
+        lda #LOGOUT_LEN
+        sta menu_len + 2
+        lda #WHO_ROW0 + 4
+        sta menu_row + 2
+        lda #MENU_ITEM_COL
+        sta menu_col + 2
+        lda #SCR_THOME
+        sta screen_id
+        jsr draw_items
+        jsr draw_back_hint
+        jsr screen_on
+        jmp flush_queue
+
+; thome_pick: Students loads the roster, Change password opens the
+; entry, Log out goes back to the role screen.
+thome_pick:
+        lda menu_sel
+        beq @students
+        cmp #1
+        beq @change
+        jmp teach_logout
+@change: jmp pw_change_start
+@students: jmp show_tlist
+
+; pw_change_start: the teacher is changing the password, so the entry
+; lands back on the home screen instead of the roster.
+pw_change_start:
+        lda #1
+        sta pw_change
+        lda #PW_MODE_SET1
+        sta pw_mode
+        jmp show_pw
+
+; pw_back: leaving the entry. A change in progress clears and returns
+; to the home screen; a plain login goes back to the role screen.
+pw_back:
+        lda pw_change
+        beq @role
+        lda #0
+        sta pw_change
+        jmp show_thome
+@role:  jmp show_role
+
 ; pw_dos_name: A is 'R' or 'W'. 0:TEACHER.PW,S,A into stu_file, the
 ; length in cmd_len. The shape of build_read in student.s.
 pw_dos_name:
@@ -927,6 +1025,29 @@ pw_dos_name:
         iny
         sty cmd_len
         rts
+
+; pw_scratch: S0:TEACHER.PW into stu_file, then scratch_ok. The file
+; may be missing on a first set; that is fine.
+pw_scratch:
+        ldy #0
+        lda #'S'
+        sta stu_file,y
+        iny
+        lda #'0'
+        sta stu_file,y
+        iny
+        lda #':'
+        sta stu_file,y
+        iny
+        ldx #0
+@n:     lda pw_fname,x
+        sta stu_file,y
+        inx
+        iny
+        cpx #PW_FNAM_LEN
+        bne @n
+        sty cmd_len
+        jmp scratch_ok
 
 ; pw_read: the 16 file bytes into pw_file. Carry clear + A = 0 on
 ; success. Carry set + A = disk_code on trouble; 62 is no file yet.
@@ -967,6 +1088,8 @@ pw_write:
         jsr disk_show
         jsr iec_off
         jsr cmd_open
+        bcs @fail
+        jsr pw_scratch
         bcs @fail
         lda #'W'
         jsr pw_dos_name
@@ -1214,7 +1337,7 @@ pw_event:
         jmp pw_submit
 @back:  cmp #EV_BACK
         bne @nav
-        jmp show_role
+        jmp pw_back
 @nav:   cmp #$80
         bcc @glyph
         jmp nav_event
@@ -1255,19 +1378,36 @@ pw_del:
         jsr draw_pw
 @out:   rts
 
-; pw_msg: A / X / Y point at one of the row-22 messages.
+; pw_msg: A / X / Y point at a row-22 message, red.
 pw_msg:
         sta ptr
         stx ptr + 1
         sty draw_len
+        lda #0
+        sta pw_ink
+        jmp pw_msg_draw
+; pw_msg_ok: the same message, title ink (a success).
+pw_msg_ok:
+        sta ptr
+        stx ptr + 1
+        sty draw_len
+        lda #1
+        sta pw_ink
+        jmp pw_msg_draw
+; pw_msg_draw: paint the row-22 message, ink chosen by pw_ink.
+pw_msg_draw:
         lda #DISK_MSG_ROW
         jsr blank_row
         lda #DISK_MSG_ROW
         sta draw_row
         lda #DISK_MSG_COL
         sta draw_col
-        lda #LES_BAD
-        sta draw_ink
+        lda pw_ink
+        beq @red
+        lda #COL_TITLE
+        bne @ink
+@red:   lda #LES_BAD
+@ink:   sta draw_ink
         lda #0
         sta draw_rev
         jmp draw_text
@@ -1305,7 +1445,7 @@ pw_submit:
         ldx #>pw_msg_bad
         ldy #PW_BADFILE_LEN
         jmp pw_msg
-@good:  jmp show_tlist
+@good:  jmp show_thome
 @set1:  ldx #0
 @cp:    lda pw_buf,x
         sta pw_first,x
@@ -1331,7 +1471,16 @@ pw_submit:
 @write: jsr pw_encode
         jsr pw_write
         bcs @stay
-        jmp show_tlist
+        lda pw_change
+        beq @first
+        lda #0
+        sta pw_change
+        jsr show_thome
+        lda #<pw_msg_changed
+        ldx #>pw_msg_changed
+        ldy #PW_CHANGED_LEN
+        jmp pw_msg_ok
+@first: jmp show_thome
 @nomatch:
         lda #PW_MODE_SET1
         sta pw_mode
@@ -1407,3 +1556,11 @@ pw_msg_short:
         .byte "AT LEAST 4 LETTERS"
 pw_msg_bad:
         .byte "BAD PASSWORD FILE"
+pw_msg_changed:
+        .byte "PASSWORD CHANGED"
+thome_title:
+        .byte "TEACHER"
+thome_students:
+        .byte "Students"
+thome_pw:
+        .byte "Change password"

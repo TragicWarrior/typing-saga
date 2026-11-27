@@ -1525,16 +1525,18 @@ def check_teacher_review(disk, lab, c, by_name, check):
         sid = wait_sid(mon, lab, c["SCR_PW"], timeout=30)
         type_chars(mon, lab, by_name, "abcd")
         tap(mon, lab, by_name["return"])
+        sid = wait_sid(mon, lab, c["SCR_THOME"], timeout=30)
+        click(mon, c["WHO_ROW0"])
         sid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
 
-        # Roster rows, then Log out. The highlight reverses glyphs, so
+        # Roster rows, then Back. The highlight reverses glyphs, so
         # compare the low seven bits.
         shown = []
         for i in range(len(names) + 1):
             raw = peek_chars(mon, cell_addr(
                 c, c["WHO_ROW0"] + 2 * i, c["MENU_ITEM_COL"]), 12)
             shown.append(bytes(b & 0x7F for b in raw).rstrip(b" \x00"))
-        want = names + [b"Log out"]
+        want = names + [b"Back"]
         check("tlist_names",
               sid == c["SCR_TLIST"] and shown == want
               and mon.peek(lab["menu_count"])[0] == len(want),
@@ -1598,6 +1600,11 @@ def check_teacher_review(disk, lab, c, by_name, check):
             check("review_empty", False, "ZED.TS not listed %r" % names)
 
         click(mon, c["WHO_ROW0"] + 2 * len(names))
+        sid = wait_sid(mon, lab, c["SCR_THOME"], timeout=15)
+        check("tlist_click_back",
+              sid == c["SCR_THOME"],
+              "id=%d" % sid)
+        click(mon, c["WHO_ROW0"] + 4)
         sid = wait_sid(mon, lab, c["SCR_ROLE"], timeout=15)
         check("tlist_click_logout",
               sid == c["SCR_ROLE"] and mon.peek(lab["stu_on"])[0] == 0,
@@ -1627,6 +1634,8 @@ def check_teacher_review(disk, lab, c, by_name, check):
             wait_sid(mon2, lab, c["SCR_PW"], timeout=30)
             type_chars(mon2, lab, by_name, "abcd")
             tap(mon2, lab, by_name["return"])
+            wait_sid(mon2, lab, c["SCR_THOME"], timeout=30)
+            click(mon2, c["WHO_ROW0"])
             sid = wait_sid(mon2, lab, c["SCR_TLIST"], timeout=30)
             click(mon2, c["WHO_ROW0"] + 2 * ada_i)
             sid = wait_sid(mon2, lab, c["SCR_REVIEW"], timeout=30)
@@ -1648,6 +1657,132 @@ def check_teacher_review(disk, lab, c, by_name, check):
     check("teacher_no_save",
           student.read_named(rdisk, "ADA.TS") == ada_raw
           and student.read_named(rdisk, "ZED.TS") == zed_raw)
+
+
+def check_teacher_pwchange(disk, lab, c, by_name, check):
+    """The teacher changes the password from the home screen. The entry
+    opens in SET1: a mismatch says DID NOT MATCH and keeps the old one,
+    two matching entries write TEACHER.PW and return home with PASSWORD
+    CHANGED. The new password then logs in; the old one is wrong."""
+    rdisk = os.path.join(ROOT, "build", "pwchange.d64")
+    shutil.copyfile(disk, rdisk)
+    try:
+        pw_ok = teacher_pw.check(student.read_named(rdisk, "TEACHER.PW"), "abcd")
+    except (SystemExit, ValueError) as exc:
+        check("pwchange_disk", False, str(exc))
+        return
+    check("pwchange_disk", pw_ok, "TEACHER.PW is not abcd")
+    if not pw_ok:
+        return
+    mx = c["MENU_ITEM_COL"] * 8 + 4
+
+    def click(m, row):
+        y = row * 8 + 4
+        poke_mouse(m, lab, mx, y, 0)
+        poke_mouse(m, lab, mx, y, 1)
+        poke_mouse(m, lab, mx, y, 0)
+
+    with Emulator(rdisk) as mon:
+        ready = wait_ready(mon, lab)
+        if ready is not True:
+            check("pwchange_boot", False, str(ready))
+            return
+        # Log in as the teacher (abcd): lands on the home screen.
+        tap(mon, lab, by_name["return"])
+        click(mon, c["MENU_ITEM1_ROW"])
+        wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        type_chars(mon, lab, by_name, "abcd")
+        tap(mon, lab, by_name["return"])
+        sid = wait_sid(mon, lab, c["SCR_THOME"], timeout=30)
+        # Home: the title and the three items.
+        title = peek_chars(mon, cell_addr(
+            c, c["MENU_TITLE_ROW"], c["THOME_TITLE_COL"]), c["THOME_TITLE_LEN"])
+        items = []
+        for i, ln in enumerate(
+                (c["THOME_STUDENTS_LEN"], c["THOME_PW_LEN"], c["LOGOUT_LEN"])):
+            raw = peek_chars(mon, cell_addr(
+                c, c["WHO_ROW0"] + 2 * i, c["MENU_ITEM_COL"]), ln)
+            items.append(bytes(b & 0x7F for b in raw).rstrip(b" \x00"))
+        check("pwchange_home",
+              sid == c["SCR_THOME"] and title == b"TEACHER"
+              and items == [b"Students", b"Change password", b"Log out"],
+              "id=%d %r %r" % (sid, title, items))
+
+        # Change password opens in SET1 (enter the new one).
+        click(mon, c["WHO_ROW0"] + 2)
+        wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        set1 = peek_chars(mon, cell_addr(
+            c, c["MENU_TITLE_ROW"], c["PW_SET_COL"]), c["PW_SET_LEN"])
+        check("pwchange_set1",
+              mon.peek(lab["screen_id"])[0] == c["SCR_PW"]
+              and mon.peek(lab["pw_mode"])[0] == c["PW_MODE_SET1"]
+              and set1 == b"SET TEACHER PASSWORD",
+              "id=%d mode=%d %r" % (
+                  mon.peek(lab["screen_id"])[0],
+                  mon.peek(lab["pw_mode"])[0], set1))
+        # Mismatch: the second entry differs -> DID NOT MATCH, stay SET1.
+        type_chars(mon, lab, by_name, "pqrs")
+        tap(mon, lab, by_name["return"])
+        again = peek_chars(mon, cell_addr(
+            c, c["MENU_TITLE_ROW"], c["PW_AGAIN_COL"]), c["PW_AGAIN_LEN"])
+        check("pwchange_set2",
+              mon.peek(lab["screen_id"])[0] == c["SCR_PW"]
+              and mon.peek(lab["pw_mode"])[0] == c["PW_MODE_SET2"]
+              and again == b"TYPE IT AGAIN",
+              "id=%d mode=%d %r" % (
+                  mon.peek(lab["screen_id"])[0],
+                  mon.peek(lab["pw_mode"])[0], again))
+        type_chars(mon, lab, by_name, "vwxy")
+        tap(mon, lab, by_name["return"])
+        nomatch = peek_chars(mon, cell_addr(
+            c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), c["PW_NOMATCH_LEN"])
+        check("pwchange_nomatch",
+              mon.peek(lab["screen_id"])[0] == c["SCR_PW"]
+              and mon.peek(lab["pw_mode"])[0] == c["PW_MODE_SET1"]
+              and nomatch == b"DID NOT MATCH",
+              "id=%d mode=%d %r" % (
+                  mon.peek(lab["screen_id"])[0],
+                  mon.peek(lab["pw_mode"])[0], nomatch))
+        # The real change: two matching entries write and say CHANGED.
+        type_chars(mon, lab, by_name, "wxyz")
+        tap(mon, lab, by_name["return"])
+        type_chars(mon, lab, by_name, "wxyz")
+        tap(mon, lab, by_name["return"])
+        sid = wait_sid(mon, lab, c["SCR_THOME"], timeout=30)
+        changed = peek_chars(mon, cell_addr(
+            c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), c["PW_CHANGED_LEN"])
+        ink = cell_ink(mon, c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"])
+        check("pwchange_ok",
+              sid == c["SCR_THOME"] and changed == b"PASSWORD CHANGED"
+              and ink == c["COL_TITLE"],
+              "id=%d %r ink=%d" % (sid, changed, ink))
+        blob = student.read_named(rdisk, "TEACHER.PW")
+        check("pwchange_file",
+              teacher_pw.check(blob, "wxyz") and not teacher_pw.check(blob, "abcd"),
+              "TEACHER.PW is not wxyz")
+        # Log out, then log back in with the new password.
+        click(mon, c["WHO_ROW0"] + 4)
+        wait_sid(mon, lab, c["SCR_ROLE"], timeout=15)
+        click(mon, c["MENU_ITEM1_ROW"])
+        wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        type_chars(mon, lab, by_name, "wxyz")
+        tap(mon, lab, by_name["return"])
+        check("pwchange_relogin",
+              wait_sid(mon, lab, c["SCR_THOME"], timeout=30) == c["SCR_THOME"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+        # The old password is now wrong.
+        click(mon, c["WHO_ROW0"] + 4)
+        wait_sid(mon, lab, c["SCR_ROLE"], timeout=15)
+        click(mon, c["MENU_ITEM1_ROW"])
+        wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        type_chars(mon, lab, by_name, "abcd")
+        tap(mon, lab, by_name["return"])
+        wrong = peek_chars(mon, cell_addr(
+            c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), c["PW_WRONG_LEN"])
+        check("pwchange_old_wrong",
+              mon.peek(lab["screen_id"])[0] == c["SCR_PW"]
+              and wrong == b"WRONG PASSWORD",
+              "id=%d %r" % (mon.peek(lab["screen_id"])[0], wrong))
 
 
 def check_roster_paging(disk, lab, c, by_name, check):
@@ -1839,19 +1974,21 @@ def check_roster_paging(disk, lab, c, by_name, check):
         sid = wait_sid(mon, lab, c["SCR_PW"], timeout=30)
         type_chars(mon, lab, by_name, "abcd")
         tap(mon, lab, by_name["return"])
+        wait_sid(mon, lab, c["SCR_THOME"], timeout=30)
+        rclick(mon, c["WHO_ROW0"])
         sid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
         wait_name(mon, 0, t1[0])
 
-        # Page 1: six names, More..., then Log out last.
+        # Page 1: six names, More..., then Back last.
         got = shown(mon, 0, slots)
         more = marker(mon, slots, b"More...")
-        logout = peek_chars(mon, cell_addr(
+        back = peek_chars(mon, cell_addr(
             c, row_of(slots + 1), c["MENU_ITEM_COL"]),
-            c["LOGOUT_LEN"]).rstrip(b" \x00")
+            c["PW_BACK_LEN"]).rstrip(b" \x00")
         check("tpage_names",
               sid == c["SCR_TLIST"] and got == t1
-              and more == b"More..." and logout == b"Log out",
-              "id=%d %r %r %r" % (sid, got, more, logout))
+              and more == b"More..." and back == b"Back",
+              "id=%d %r %r %r" % (sid, got, more, back))
 
         # More... flips to the second page, First page in its place.
         click(mon, slots)
@@ -1870,20 +2007,23 @@ def check_roster_paging(disk, lab, c, by_name, check):
               sid == c["SCR_REVIEW"] and head[:11] == b" SCORES  S7",
               "id=%d %r" % (sid, head))
 
-        # Back resets to page 1; Log out is still last and logs out.
+        # Back resets to page 1; Back is still last and returns home.
         tap(mon, lab, by_name["B"], shift=1)
         wait_name(mon, 0, t1[0])
         on_tlist = mon.peek(lab["screen_id"])[0] == c["SCR_TLIST"]
-        logout = peek_chars(mon, cell_addr(
+        back = peek_chars(mon, cell_addr(
             c, row_of(slots + 1), c["MENU_ITEM_COL"]),
-            c["LOGOUT_LEN"]).rstrip(b" \x00")
+            c["PW_BACK_LEN"]).rstrip(b" \x00")
         click(mon, slots + 1)
+        sid = wait_sid(mon, lab, c["SCR_THOME"], timeout=15)
+        check("tpage_back",
+              on_tlist and back == b"Back" and sid == c["SCR_THOME"],
+              "tlist=%d %r id=%d" % (on_tlist, back, sid))
+        click(mon, 2)
         sid = wait_sid(mon, lab, c["SCR_ROLE"], timeout=15)
         check("tpage_logout",
-              on_tlist and logout == b"Log out"
-              and sid == c["SCR_ROLE"] and mon.peek(lab["stu_on"])[0] == 0,
-              "tlist=%d %r id=%d on=%d" % (
-                  on_tlist, logout, sid, mon.peek(lab["stu_on"])[0]))
+              sid == c["SCR_ROLE"] and mon.peek(lab["stu_on"])[0] == 0,
+              "id=%d on=%d" % (sid, mon.peek(lab["stu_on"])[0]))
 
 
 def main():
@@ -2116,10 +2256,10 @@ def main():
         tap(mon, lab, by_name["return"])
         type_chars(mon, lab, by_name, "abcd")
         tap(mon, lab, by_name["return"])
-        tid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
+        tid = wait_sid(mon, lab, c["SCR_THOME"], timeout=30)
         pw_blob = student.read_named(disk, "TEACHER.PW")
         check("pw_set_ok",
-              tid == c["SCR_TLIST"] and teacher_pw.check(pw_blob, "abcd"),
+              tid == c["SCR_THOME"] and teacher_pw.check(pw_blob, "abcd"),
               "id=%d n=%d" % (tid, len(pw_blob)))
         tap(mon, lab, by_name["B"], shift=1)
         poke_mouse(mon, lab, mx, ty, 0)
@@ -2151,8 +2291,8 @@ def main():
         type_chars(mon, lab, by_name, "abcd")
         tap(mon, lab, by_name["return"])
         check("pw_right",
-              wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
-              == c["SCR_TLIST"],
+              wait_sid(mon, lab, c["SCR_THOME"], timeout=30)
+              == c["SCR_THOME"],
               "id=%d" % mon.peek(lab["screen_id"])[0])
         tap(mon, lab, by_name["B"], shift=1)
         poke_mouse(mon, lab, mx, ty, 0)
@@ -2164,8 +2304,8 @@ def main():
         poke_mouse(mon, lab, mx, oky, 1)
         poke_mouse(mon, lab, mx, oky, 0)
         check("pw_click_ok",
-              wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
-              == c["SCR_TLIST"],
+              wait_sid(mon, lab, c["SCR_THOME"], timeout=30)
+              == c["SCR_THOME"],
               "id=%d" % mon.peek(lab["screen_id"])[0])
         tap(mon, lab, by_name["B"], shift=1)
         poke_mouse(mon, lab, mx, ty, 0)
@@ -3046,6 +3186,9 @@ def main():
     if not fails:
         time.sleep(0.5)
         check_roster_paging(disk, lab, c, by_name, check)
+    if not fails:
+        time.sleep(0.5)
+        check_teacher_pwchange(disk, lab, c, by_name, check)
     return 1 if fails else 0
 
 

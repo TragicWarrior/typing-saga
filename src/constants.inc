@@ -160,6 +160,7 @@ SCR_ROLE        = 12
 SCR_PW          = 13
 SCR_TLIST       = 14
 SCR_REVIEW      = 15
+SCR_THOME       = 16
 
 ; 1351 in control port 1. Bits 7-6 of $DC00 select the SID pot mux:
 ; 01 is port 1, 10 is port 2. $7F keeps bits 5-0 high (no extra row)
@@ -253,6 +254,12 @@ PW_WRONG_LEN    = 14
 PW_NOMATCH_LEN  = 13
 PW_SHORT_LEN    = 18
 PW_BADFILE_LEN  = 17
+PW_CHANGED_LEN  = 16
+; Teacher home: the title, and the three menu items at WHO_ROW0 + 2*i.
+THOME_TITLE_COL = 16
+THOME_TITLE_LEN = 7
+THOME_STUDENTS_LEN = 8
+THOME_PW_LEN      = 15
 BACK_HINT_ROW   = 24
 BACK_HINT_COL   = 13
 BACK_HINT_LEN   = 14

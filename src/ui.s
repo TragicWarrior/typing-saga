@@ -617,11 +617,14 @@ nav_back:
         jmp show_who
 @pw:    cmp #SCR_PW
         bne @review
-        jmp show_role
+        jmp pw_back
 @review: cmp #SCR_REVIEW
         bne @tlist
         jmp show_tlist
 @tlist: cmp #SCR_TLIST
+        bne @thome
+        jmp show_thome
+@thome: cmp #SCR_THOME
         bne @map
         jmp teach_logout
 @map:   cmp #SCR_MAP
@@ -643,17 +646,20 @@ nav_back:
 activate:
         lda screen_id
         cmp #SCR_ROLE
-        bne @pw
+        bne @thome
         lda menu_sel
         beq @student
         jmp role_teacher
 @student:
         jmp show_who
+@thome: cmp #SCR_THOME
+        bne @pw
+        jmp thome_pick
 @pw:    cmp #SCR_PW
         bne @menu
         lda menu_sel
         beq @pw_submit
-        jmp show_role
+        jmp pw_back
 @pw_submit:
         jmp pw_submit
 @menu:  cmp #SCR_MENU
