@@ -524,12 +524,12 @@ Z8_STAR3_ACC    = 98
 ;   +269 session count, low byte then high byte
 ; Safe save never uses @0:. It writes NAME.TN, scratches NAME.TS, then
 ; renames. A .TN with no .TS is renamed on the way into who's typing.
-; The list shows STU_SLOTS names plus New student. Further files are
-; not listed.
+; The list is paged: STU_SLOTS names per page, a More/First row to
+; change page, then New student (or Log out). The disk is the limit.
 STU_VER         = 1
 STU_SIZE        = 271
 STU_HDR         = 77
-STU_SLOTS       = 7
+STU_SLOTS       = 6
 STU_NAME_MAX    = 12
 WHO_ROW0        = 6
 WHO_TITLE_COL   = 13
@@ -583,16 +583,18 @@ DOS_FULL        = 72
 DOS_NODISK      = 74
 DOS_BANNER      = 73
 DOS_MISSING     = 62
+DOS_EXISTS      = 63
 ERR_NEED        = 128
 ERR_TAKEN       = 129
-ERR_FULL        = 130
 MSG_PROTECT_LEN = 13
 MSG_FULL_LEN    = 9
 MSG_NODISK_LEN  = 7
 MSG_ERR_LEN     = 10
 MSG_NEED_LEN    = 11
 MSG_TAKEN_LEN   = 18
-MSG_LIST_LEN    = 12
+; Page row between the roster names and New student / Log out.
+PAGE_MORE_LEN   = 7
+PAGE_FIRST_LEN  = 10
 LFN_DIR         = 2
 LFN_DATA        = 3
 LFN_CMD         = 15

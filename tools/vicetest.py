@@ -1650,6 +1650,147 @@ def check_teacher_review(disk, lab, c, by_name, check):
           and student.read_named(rdisk, "ZED.TS") == zed_raw)
 
 
+def check_roster_paging(disk, lab, c, by_name, check):
+    """Who's typing is paged: STU_SLOTS names, a More/First row, then New
+    student. Eight students force two pages. name_on_disk refuses a name
+    that only exists on another page, a fresh name is created on the
+    disk, and a load from the last page lands in the menu."""
+    rdisk = os.path.join(ROOT, "build", "roster-paging.d64")
+    shutil.copyfile(disk, rdisk)
+    # c1541 -delete matches a lowercased name; the game stores ASCII
+    # uppercase, so lower it here. Clear students and scratch alike.
+    for ent in student.entries(open(rdisk, "rb").read()):
+        top = ent["name"].upper()
+        if top.endswith(".TS") or top.endswith(".TN"):
+            subprocess.run(["c1541", rdisk, "-delete", ent["name"].lower()],
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+    for i in range(1, 9):
+        blob = os.path.join(ROOT, "build", "pg-r%d.bin" % i)
+        with open(blob, "wb") as fh:
+            fh.write(student.encode({"zone": 2 if i == 8 else 1}))
+        subprocess.run(["c1541", rdisk, "-write", blob, "s%d.ts,s" % i],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    image = open(rdisk, "rb").read()
+    names = [e["name"][:-3].encode() for e in student.entries(image)
+             if e["name"].endswith(".TS")]
+    check("pg_disk", sorted(names) == [b"S%d" % i for i in range(1, 9)],
+          "%r" % names)
+    if len(names) != 8:
+        return
+    slots = c["STU_SLOTS"]
+    p1, p2 = names[:slots], names[slots:]
+    load_zone = 2
+
+    def row_of(index):
+        return c["WHO_ROW0"] + 2 * index
+
+    def click(m, index):
+        x = c["MENU_ITEM_COL"] * 8 + 4
+        y = row_of(index) * 8 + 4
+        poke_mouse(m, lab, x, y, 0)
+        poke_mouse(m, lab, x, y, 1)
+        poke_mouse(m, lab, x, y, 0)
+
+    def shown(m, first, count):
+        out = []
+        for i in range(count):
+            out.append(peek_chars(
+                m, cell_addr(c, row_of(first + i), c["MENU_ITEM_COL"]),
+                12).rstrip(b" \x00"))
+        return out
+
+    def marker(m, index, want):
+        return peek_chars(
+            m, cell_addr(c, row_of(index), c["MENU_ITEM_COL"]), len(want))
+
+    def wait_name(m, index, want, timeout=20):
+        deadline = time.time() + timeout
+        got = b""
+        while time.time() < deadline:
+            got = peek_chars(
+                m, cell_addr(c, row_of(index), c["MENU_ITEM_COL"]), len(want))
+            if got == want:
+                wait_frames(m, lab, 2)
+                return got
+            time.sleep(0.02)
+        return got
+
+    with Emulator(rdisk) as mon:
+        ready = wait_ready(mon, lab)
+        if ready is not True:
+            check("pg_boot", False, str(ready))
+            return
+        tap(mon, lab, by_name["return"])
+        tap(mon, lab, by_name["return"])
+        wait_name(mon, 0, p1[0])
+        if mon.peek(lab["screen_id"])[0] != c["SCR_WHO"]:
+            check("pg_who", False, "id=%d" % mon.peek(lab["screen_id"])[0])
+            return
+        check("pg_who", True)
+
+        got = shown(mon, 0, slots)
+        more = marker(mon, slots, b"More...")
+        check("pg_page1",
+              got == p1 and more == b"More...",
+              "%r %r" % (got, more))
+
+        click(mon, slots)
+        wait_name(mon, 0, p2[0])
+        got = shown(mon, 0, len(p2))
+        first = marker(mon, len(p2), b"First page")
+        check("pg_more",
+              got == p2 and first == b"First page",
+              "%r %r" % (got, first))
+
+        click(mon, len(p2))
+        wait_name(mon, 0, p1[0])
+        got = shown(mon, 0, slots)
+        more = marker(mon, slots, b"More...")
+        check("pg_first",
+              got == p1 and more == b"More...",
+              "%r %r" % (got, more))
+
+        click(mon, slots)
+        wait_name(mon, 0, p2[0])
+        click(mon, len(p2) - 1)
+        sid = wait_sid(mon, lab, c["SCR_MENU"], timeout=30)
+        check("pg_load",
+              sid == c["SCR_MENU"] and mon.peek(lab["stu_on"])[0] == 1
+              and mon.peek(lab["prog_zone"])[0] == load_zone,
+              "id=%d on=%d zone=%d" % (
+                  sid, mon.peek(lab["stu_on"])[0],
+                  mon.peek(lab["prog_zone"])[0]))
+
+        tap(mon, lab, by_name["B"])
+        wait_name(mon, 0, p1[0])
+        click(mon, slots + 1)
+        wait_sid(mon, lab, c["SCR_NAME"], timeout=20)
+        for letter in ("S", "7"):
+            tap(mon, lab, by_name[letter])
+        tap(mon, lab, by_name["return"])
+        taken = peek_chars(mon, cell_addr(
+            c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), c["MSG_TAKEN_LEN"])
+        check("pg_dup",
+              mon.peek(lab["screen_id"])[0] == c["SCR_NAME"]
+              and taken == b"THAT NAME IS TAKEN",
+              "id=%d %r" % (mon.peek(lab["screen_id"])[0], taken))
+        tap(mon, lab, by_name["B"], shift=1)
+        wait_name(mon, 0, p1[0])
+
+        click(mon, slots + 1)
+        wait_sid(mon, lab, c["SCR_NAME"], timeout=20)
+        for letter in ("B", "O", "B"):
+            tap(mon, lab, by_name[letter])
+        tap(mon, lab, by_name["return"])
+        sid = wait_sid(mon, lab, c["SCR_MENU"], timeout=30)
+        check("pg_new",
+              sid == c["SCR_MENU"] and mon.peek(lab["stu_on"])[0] == 1,
+              "id=%d on=%d" % (sid, mon.peek(lab["stu_on"])[0]))
+    listing = c1541_dir(rdisk).lower()
+    check("pg_new_file", "bob.ts" in listing, listing[-300:])
+
+
 def main():
     disk, lbl_path = sys.argv[1], sys.argv[2]
     lab = labels(lbl_path)
@@ -2807,6 +2948,9 @@ def main():
     if not fails:
         time.sleep(0.5)
         check_teacher_review(disk, lab, c, by_name, check)
+    if not fails:
+        time.sleep(0.5)
+        check_roster_paging(disk, lab, c, by_name, check)
     return 1 if fails else 0
 
 

@@ -19,6 +19,12 @@ stu_on:         .res 1
 stu_n:          .res 1
 stu_len:        .res STU_SLOTS
 stu_names:      .res STU_SLOTS * STU_NAME_MAX
+; Paging: skip is the .TS names on earlier pages (page * STU_SLOTS),
+; seen counts .TS names in the current directory pass, more is set
+; when a .TS exists past this page.
+stu_skip:       .res 1
+stu_seen:       .res 1
+stu_more:       .res 1
 dir_name:       .res 16
 dir_len:        .res 1
 dir_quo:        .res 1
@@ -40,6 +46,8 @@ dir_ok:         .res 1          ; 1 = roster RAM matches the disk names
 
 who_title:      .byte "WHO'S TYPING?"
 who_new:        .byte "NEW STUDENT"
+who_more:       .byte "More..."
+who_first:      .byte "First page"
 name_hint:      .byte "LETTERS DIGITS SPACE ."
 msg_protect:    .byte "WRITE PROTECT"
 msg_full:       .byte "DISK FULL"
@@ -47,7 +55,6 @@ msg_nodisk:     .byte "NO DISK"
 msg_error:      .byte "DISK ERROR"
 msg_need:       .byte "NEED A NAME"
 msg_taken:      .byte "THAT NAME IS TAKEN"
-msg_list:       .byte "LIST IS FULL"
 dir_dollar:     .byte "$"
 
 .segment "CODE"
@@ -409,9 +416,11 @@ stu_save:
 @bad:   jmp disk_fail
 
 ; stu_catalog: fill the roster and rename the first orphan .TN.
-; Eight passes cover eight leftovers. A failed rename stops the loop.
-; A second visit skips the directory when dir_ok is set. A new name
-; or a disk error clears that flag.
+; Eight passes cover eight leftovers. A failed rename stops the loop,
+; except DOS 63 (file exists): that .TN's .TS sits on another page, so
+; the stale copy is left behind for its next save to scratch. A second
+; visit skips the directory when dir_ok is set. A new name or a disk
+; error clears that flag.
 stu_catalog:
         lda dir_ok
         beq @read
@@ -435,7 +444,12 @@ stu_catalog:
         bcs @done
         inc scan_n
         jsr rename_pend
-        bcs @bad
+        bcc @againok
+        lda disk_code
+        cmp #DOS_EXISTS
+        beq @done           ; .TS on another page: leave the stale .TN
+        jmp @bad
+@againok:
         jmp @again
 @done:  lda #0
         sta disk_err
@@ -860,6 +874,8 @@ read_body:
 dir_collect:
         lda #0
         sta stu_n
+        sta stu_seen
+        sta stu_more
         sta pend_on
         sta stu_i
         lda #LFN_DIR
@@ -956,7 +972,10 @@ trim_name:
         rts
 
 ; consider: base name is 1..12, then .TS or .TN. Anything else,
-; including the disk header, is not a student.
+; including the disk header, is not a student. A .TS whose pass count
+; is at or below stu_skip sits on an earlier page and is dropped; once
+; this page is full, a further .TS only raises stu_more (it is not a
+; name on this page).
 consider:
         lda dir_len
         cmp #4
@@ -985,11 +1004,19 @@ consider:
         beq @tn
 @out:   rts
 @ts:    jsr pend_clear
+        inc stu_seen
+        lda stu_seen
+        cmp stu_skip        ; seen <= skip -> an earlier page, skip it
+        bcc @out
+        beq @out
         ldx stu_n
         cpx #STU_SLOTS
-        bcs @out
+        bcs @past
         jsr copy_slot
         inc stu_n
+        rts
+@past:  lda #1
+        sta stu_more
         rts
 @tn:    jsr in_roster
         bcs @out
@@ -1116,13 +1143,25 @@ copy_sel:
         bne @c
 @out:   rts
 
-; show_who: read the disk, then the list. A disk error still draws
-; New student so the screen is not a blank dead end. The floppy is
-; on a finished black frame while the directory is read. A repeat
-; visit (dir_ok) only redraws the roster.
+; show_who: coming back to the list lands on page 1. We were on another
+; page only when stu_skip is set, and that is the one case that resets
+; to page one and re-reads; back on page one with an unchanged roster
+; reuses the dir_ok cache. A disk error still draws New student so the
+; screen is not a blank dead end. The floppy is on a finished black
+; frame while the directory is read.
 show_who:
-        lda dir_ok
-        bne @fast
+        lda stu_skip
+        beq @same
+        lda #0
+        sta stu_skip
+        sta dir_ok
+@same:  jmp who_refresh
+
+ ; who_refresh: repaint the who list from whatever page stu_skip points
+ ; at. It never touches stu_skip, and it leaves the dir_ok cache to the
+ ; caller: a page change or a new student clears it first, so a plain
+ ; re-visit on page one reuses the roster.
+who_refresh:
         jsr disk_show
         jsr screen_off
         jsr face_main
@@ -1130,10 +1169,7 @@ show_who:
         jsr disk_show
         jsr screen_on
         jsr stu_catalog
-        jmp @paint
-@fast:  jsr screen_off
-        jsr face_main
-@paint: jsr screen_off
+        jsr screen_off
         jsr clear_display
         jsr draw_who
         jsr draw_back_hint
@@ -1163,7 +1199,7 @@ draw_who:
         sta menu_sel
         ldx #0
 @slot:  cpx stu_n
-        beq @new
+        beq @pagerow
         jsr times12
         clc
         adc #<stu_names
@@ -1187,6 +1223,48 @@ draw_who:
         inc menu_count
         inx
         bne @slot
+@pagerow:
+        ; A page row sits between the names and New student: More...
+        ; when the page overflows, First page on the last page, and
+        ; nothing on a single page.
+        lda stu_more
+        beq @skipcheck
+        lda #<who_more
+        sta ptr
+        lda #>who_more
+        sta ptr + 1
+        lda #PAGE_MORE_LEN
+        sta draw_len
+        jmp @drawpage
+@skipcheck:
+        lda stu_skip
+        beq @new
+        lda #<who_first
+        sta ptr
+        lda #>who_first
+        sta ptr + 1
+        lda #PAGE_FIRST_LEN
+        sta draw_len
+@drawpage:
+        ; Store the page row into the menu array only. draw_items repaints
+        ; every row (it is the sole drawer), and draw_text would clobber
+        ; X -- the item index -- so a direct draw here would push New
+        ; student onto the wrong slot.
+        lda ptr
+        sta menu_lo,x
+        lda ptr + 1
+        sta menu_hi,x
+        lda draw_len
+        sta menu_len,x
+        txa
+        asl
+        clc
+        adc #WHO_ROW0
+        sta menu_row,x
+        lda #MENU_ITEM_COL
+        sta menu_col,x
+        inc menu_count
+        inx
 @new:   lda #<who_new
         sta menu_lo,x
         lda #>who_new
@@ -1205,18 +1283,37 @@ draw_who:
         sta screen_id
         jmp draw_items
 
-; who_pick: the last row is New student. A full list refuses another.
+; who_pick: a name row loads that student. The page row (More... or
+; First page, when present) changes page and re-reads. The last row
+; is New student. The disk, not the list, is the limit, so a full
+; page no longer refuses another student.
 who_pick:
         lda menu_sel
         cmp stu_n
-        bne @load
-        lda stu_n
-        cmp #STU_SLOTS
-        bcc @name
-        lda #ERR_FULL
-        sta disk_err
-        jmp disk_msg
-@name:  jmp show_name
+        bcc @load
+        lda stu_more
+        bne @haspage
+        lda stu_skip
+        bne @haspage
+        jmp @new
+@haspage:
+        lda menu_sel
+        cmp stu_n
+        beq @nav
+        jmp @new
+@nav:   lda #0
+        sta dir_ok          ; a page change re-reads, never reuses a page
+        lda stu_more
+        bne @adv
+        lda #0
+        sta stu_skip
+        jmp who_refresh
+@adv:   lda stu_skip
+        clc
+        adc #STU_SLOTS
+        sta stu_skip
+        jmp who_refresh
+@new:   jmp show_name
 @load:  jsr stu_load
         bcs @bad
         jmp show_menu
@@ -1319,8 +1416,11 @@ name_char:
         jmp draw_name
 @out:   rts
 
-; name_accept: empty and duplicate names stay on this screen.
-; A save that fails does not leave the new student selected.
+; name_accept: empty and duplicate names stay on this screen. A
+; duplicate is refused whether it is on this page (name_taken) or
+; anywhere on the disk (name_on_disk), so a new name never collides
+; with a student on another page. A save that fails does not leave the
+; new student selected.
 name_accept:
         lda name_len
         bne @dup
@@ -1328,8 +1428,16 @@ name_accept:
         sta disk_err
         jmp disk_msg
 @dup:   jsr name_taken
-        bcc @make
+        bcc @ondisk
         lda #ERR_TAKEN
+        sta disk_err
+        jmp disk_msg
+@ondisk: jsr name_on_disk
+        bcs @ondup
+        lda disk_err
+        beq @make
+        jmp disk_msg
+@ondup: lda #ERR_TAKEN
         sta disk_err
         jmp disk_msg
 @make:  lda #0
@@ -1341,6 +1449,47 @@ name_accept:
         sta stu_on
         jmp disk_msg
 @menu:  jmp show_menu
+
+ ; name_on_disk: carry set when NAME.TS already exists on the disk,
+ ; clear when it is missing. The open name comes from stu_name/name_len
+ ; exactly as a load would build it. Any other drive failure leaves
+ ; disk_err set and carry clear, so the caller shows it and stays. The
+ ; close clobbers the carry, so it rides in dos_dig bit 0 across it.
+name_on_disk:
+        lda #0
+        sta disk_err
+        jsr disk_show
+        jsr iec_off
+        jsr cmd_open
+        bcs @fail
+        jsr build_read
+        jsr open_data
+        lda disk_code
+        beq @exist
+        cmp #DOS_MISSING
+        beq @missing
+@fail:  lda disk_code
+        bne @seterr
+        lda #DOS_NODISK
+@seterr:sta disk_err
+        clc
+        jmp @close
+@exist: sec
+        jmp @close
+@missing:
+        lda #0
+        sta disk_err
+        clc
+@close: lda #0
+        rol                 ; carry into bit 0
+        sta dos_dig
+        lda #LFN_DATA
+        jsr CLOSE
+        jsr iec_close
+        jsr iec_on
+        lda dos_dig
+        lsr                 ; bit 0 back into the carry
+        rts
 
 ; name_taken: carry set when stu_name matches a roster row.
 name_taken:
@@ -1448,16 +1597,10 @@ disk_msg:
         ldy #MSG_NEED_LEN
         jmp @draw
 @taken: cmp #ERR_TAKEN
-        bne @list
+        bne @err
         lda #<msg_taken
         ldx #>msg_taken
         ldy #MSG_TAKEN_LEN
-        jmp @draw
-@list:  cmp #ERR_FULL
-        bne @err
-        lda #<msg_list
-        ldx #>msg_list
-        ldy #MSG_LIST_LEN
         jmp @draw
 @err:   lda #<msg_error
         ldx #>msg_error
