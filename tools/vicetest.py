@@ -1790,6 +1790,101 @@ def check_roster_paging(disk, lab, c, by_name, check):
     listing = c1541_dir(rdisk).lower()
     check("pg_new_file", "bob.ts" in listing, listing[-300:])
 
+    # ---- the teacher's own list pages the same way ----
+    # A fresh copy: the same eight students plus the teacher password, so
+    # the teacher's list gets a More/First row and keeps Log out last.
+    tdisk = os.path.join(ROOT, "build", "roster-paging-teacher.d64")
+    shutil.copyfile(disk, tdisk)
+    for ent in student.entries(open(tdisk, "rb").read()):
+        top = ent["name"].upper()
+        if (top.endswith(".TS") or top.endswith(".TN")
+                or top.endswith(".PW")):
+            subprocess.run(["c1541", tdisk, "-delete", ent["name"].lower()],
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+    for i in range(1, 9):
+        blob = os.path.join(ROOT, "build", "pg-t%d.bin" % i)
+        with open(blob, "wb") as fh:
+            fh.write(student.encode({"zone": 2 if i == 8 else 1}))
+        subprocess.run(["c1541", tdisk, "-write", blob, "s%d.ts,s" % i],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pwblob = os.path.join(ROOT, "build", "pg-teacher.pw")
+    with open(pwblob, "wb") as fh:
+        fh.write(teacher_pw.encode("abcd"))
+    subprocess.run(["c1541", tdisk, "-write", pwblob, "teacher.pw,s"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    td_names = [e["name"][:-3].encode() for e in student.entries(
+        open(tdisk, "rb").read()) if e["name"].endswith(".TS")]
+    check("tpage_disk",
+          sorted(td_names) == [b"S%d" % i for i in range(1, 9)],
+          "%r" % td_names)
+    if len(td_names) != 8:
+        return
+    t1, t2 = td_names[:slots], td_names[slots:]
+
+    def rclick(m, row):
+        x = c["MENU_ITEM_COL"] * 8 + 4
+        y = row * 8 + 4
+        poke_mouse(m, lab, x, y, 0)
+        poke_mouse(m, lab, x, y, 1)
+        poke_mouse(m, lab, x, y, 0)
+
+    with Emulator(tdisk) as mon:
+        ready = wait_ready(mon, lab)
+        if ready is not True:
+            check("tpage_boot", False, str(ready))
+            return
+        tap(mon, lab, by_name["return"])
+        rclick(mon, c["MENU_ITEM1_ROW"])
+        sid = wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        type_chars(mon, lab, by_name, "abcd")
+        tap(mon, lab, by_name["return"])
+        sid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
+        wait_name(mon, 0, t1[0])
+
+        # Page 1: six names, More..., then Log out last.
+        got = shown(mon, 0, slots)
+        more = marker(mon, slots, b"More...")
+        logout = peek_chars(mon, cell_addr(
+            c, row_of(slots + 1), c["MENU_ITEM_COL"]),
+            c["LOGOUT_LEN"]).rstrip(b" \x00")
+        check("tpage_names",
+              sid == c["SCR_TLIST"] and got == t1
+              and more == b"More..." and logout == b"Log out",
+              "id=%d %r %r %r" % (sid, got, more, logout))
+
+        # More... flips to the second page, First page in its place.
+        click(mon, slots)
+        wait_name(mon, 0, t2[0])
+        got = shown(mon, 0, len(t2))
+        first = marker(mon, len(t2), b"First page")
+        check("tpage_more_click",
+              got == t2 and first == b"First page",
+              "%r %r" % (got, first))
+
+        # A second-page name loads: the review names that student.
+        click(mon, 0)
+        sid = wait_sid(mon, lab, c["SCR_REVIEW"], timeout=30)
+        head = peek_chars(mon, cell_addr(c, c["REV_TITLE_ROW"], 0), 12)
+        check("tpage_review",
+              sid == c["SCR_REVIEW"] and head[:11] == b" SCORES  S7",
+              "id=%d %r" % (sid, head))
+
+        # Back resets to page 1; Log out is still last and logs out.
+        tap(mon, lab, by_name["B"], shift=1)
+        wait_name(mon, 0, t1[0])
+        on_tlist = mon.peek(lab["screen_id"])[0] == c["SCR_TLIST"]
+        logout = peek_chars(mon, cell_addr(
+            c, row_of(slots + 1), c["MENU_ITEM_COL"]),
+            c["LOGOUT_LEN"]).rstrip(b" \x00")
+        click(mon, slots + 1)
+        sid = wait_sid(mon, lab, c["SCR_ROLE"], timeout=15)
+        check("tpage_logout",
+              on_tlist and logout == b"Log out"
+              and sid == c["SCR_ROLE"] and mon.peek(lab["stu_on"])[0] == 0,
+              "tlist=%d %r id=%d on=%d" % (
+                  on_tlist, logout, sid, mon.peek(lab["stu_on"])[0]))
+
 
 def main():
     disk, lbl_path = sys.argv[1], sys.argv[2]

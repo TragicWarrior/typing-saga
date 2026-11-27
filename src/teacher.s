@@ -51,9 +51,18 @@ teach_start:
 @mode:  sta pw_mode
         jmp show_pw
 
-; show_tlist: the teacher's student list. The roster is the disk
+; show_tlist: the teacher's student list. Coming in lands on page 1: a
+; non-zero skip is cleared and the roster re-read. A page change calls
+; tlist_refresh instead, which keeps the skip. The roster is the disk
 ; directory; a failed read still paints, then says so on row 22.
 show_tlist:
+        lda stu_skip
+        beq @same
+        lda #0
+        sta stu_skip
+        sta dir_ok
+@same:  jmp tlist_refresh
+tlist_refresh:
         lda dir_ok
         bne @fast
         jsr disk_show
@@ -74,8 +83,9 @@ show_tlist:
         jsr disk_msg
         jmp flush_queue
 
-; draw_tlist: "PICK A STUDENT", the roster rows, and Log out. An empty
-; disk says so on its own row.
+; draw_tlist: "PICK A STUDENT", the roster rows, a page row (More... or
+; First page) when the list overflows, then Log out. An empty disk says
+; so on its own row.
 draw_tlist:
         lda #<tlist_title
         sta ptr
@@ -97,7 +107,7 @@ draw_tlist:
         sta menu_sel
         ldx #0
 @slot:  cpx stu_n
-        beq @out
+        beq @pagerow
         jsr times12
         clc
         adc #<stu_names
@@ -121,6 +131,48 @@ draw_tlist:
         inc menu_count
         inx
         bne @slot
+@pagerow:
+        ; A page row sits between the names and Log out: More... when the
+        ; page overflows, First page on the last page, nothing on a single
+        ; page. Same strings and rule as the who list.
+        lda stu_more
+        beq @skipcheck
+        lda #<who_more
+        sta ptr
+        lda #>who_more
+        sta ptr + 1
+        lda #PAGE_MORE_LEN
+        sta draw_len
+        jmp @drawpage
+@skipcheck:
+        lda stu_skip
+        beq @out
+        lda #<who_first
+        sta ptr
+        lda #>who_first
+        sta ptr + 1
+        lda #PAGE_FIRST_LEN
+        sta draw_len
+@drawpage:
+        ; Store the page row into the menu array only. draw_items repaints
+        ; every row (it is the sole drawer), and draw_text would clobber
+        ; X -- the item index -- so a direct draw here would push Log out
+        ; onto the wrong slot.
+        lda ptr
+        sta menu_lo,x
+        lda ptr + 1
+        sta menu_hi,x
+        lda draw_len
+        sta menu_len,x
+        txa
+        asl
+        clc
+        adc #WHO_ROW0
+        sta menu_row,x
+        lda #MENU_ITEM_COL
+        sta menu_col,x
+        inc menu_count
+        inx
 @out:   lda #<tlist_logout
         sta menu_lo,x
         lda #>tlist_logout
@@ -156,13 +208,36 @@ draw_tlist:
         sta screen_id
         jmp draw_items
 
-; tlist_pick: the last row is Log out; the rest load that student and
-; open the review. A failed load says so and stays on the list.
+; tlist_pick: a name row loads that student and opens the review. The
+; page row (More... or First page, when present) changes page and
+; re-reads. The last row is Log out. A failed load says so and stays.
 tlist_pick:
         lda menu_sel
         cmp stu_n
-        bne @load
-        jmp teach_logout
+        bcc @load
+        lda stu_more
+        bne @haspage
+        lda stu_skip
+        bne @haspage
+        jmp @logout
+@haspage:
+        lda menu_sel
+        cmp stu_n
+        beq @nav
+        jmp @logout
+@nav:   lda #0
+        sta dir_ok          ; a page change re-reads, never reuses a page
+        lda stu_more
+        bne @adv
+        lda #0
+        sta stu_skip
+        jmp tlist_refresh
+@adv:   lda stu_skip
+        clc
+        adc #STU_SLOTS
+        sta stu_skip
+        jmp tlist_refresh
+@logout: jmp teach_logout
 @load:  jsr stu_load
         bcs @bad
         jmp show_review
