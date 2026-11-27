@@ -1377,6 +1377,171 @@ def check_meteor(disk, lab, c, by_name, check):
                   gross, acc, nxt, gmark, amark, gink, aink))
 
 
+def review_rows_expected(c, got):
+    """Rows of the teacher review screen for one decoded student file:
+    a list of (row, 40 screen bytes). Mirrors show_review: zone name,
+    then one row per passed stop in road order, a blank row between
+    zones, nothing past REV_LAST_ROW."""
+    out = []
+    row = c["REV_TOP_ROW"]
+    for zi, name in enumerate(("zone1", "zone2")):
+        built = gen_map.build(os.path.join(ROOT, "maps", name + ".txt"))
+        scored = sorted(
+            (n for n in built["nodes"]
+             if n["type"] in (gen_map.LESSON, gen_map.GAME, gen_map.GATE)),
+            key=lambda n: n["pass"])
+        count = min(got["passed"][zi], len(scored))
+        if count == 0:
+            continue
+        if row > c["REV_LAST_ROW"]:
+            break
+        line = bytearray(b" " * 40)
+        title = built["name"].encode()
+        line[c["REV_LABEL_COL"]:c["REV_LABEL_COL"] + len(title)] = title
+        out.append((row, bytes(line)))
+        row += 1
+        for i in range(count):
+            if row > c["REV_LAST_ROW"]:
+                break
+            node = scored[i]
+            k = zi * 8 + i
+            line = bytearray(b" " * 40)
+            col = c["REV_LABEL_COL"]
+            if node["type"] == gen_map.LESSON:
+                line[col:col + 6] = b"LESSON"
+                line[c["REV_NUM_COL"]] = 0x30 + node["number"]
+            elif node["type"] == gen_map.GAME:
+                line[col:col + 4] = b"GAME"
+            else:
+                line[col:col + 4] = b"TEST"
+            for j in range(3):
+                line[c["REV_STAR_COL"] + j] = (
+                    c["STAR_CH"] if j < got["stars"][k] else c["STAR_EMPTY"])
+            line[c["REV_WPM_LAB_COL"]:c["REV_WPM_LAB_COL"] + 3] = b"WPM"
+            line[c["REV_WPM_COL"]:c["REV_WPM_COL"] + 3] = (
+                b"%3d" % got["wpm"][k])
+            line[c["REV_ACC_LAB_COL"]:c["REV_ACC_LAB_COL"] + 3] = b"ACC"
+            line[c["REV_ACC_COL"]:c["REV_ACC_COL"] + 4] = (
+                b"%3d%%" % got["acc"][k])
+            out.append((row, bytes(line)))
+            row += 1
+        row += 1
+    return out
+
+
+def check_teacher_review(disk, lab, c, by_name, check):
+    """Teacher mode on the disk the suite leaves: ADA.TS with progress
+    and TEACHER.PW (abcd, set by the pw_* checks). A copy gets an empty
+    student, ZED.TS, for the nothing-passed screen. Mostly mouse: the
+    student list, the review rows against the decoded file, Back,
+    Log out, and no write to any student file."""
+    rdisk = os.path.join(ROOT, "build", "teacher-review.d64")
+    shutil.copyfile(disk, rdisk)
+    blank = os.path.join(ROOT, "build", "zed.bin")
+    with open(blank, "wb") as fh:
+        fh.write(student.encode({}))
+    subprocess.run(["c1541", rdisk, "-write", blank, "zed.ts,s"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        ada_raw = student.read_named(rdisk, "ADA.TS")
+        zed_raw = student.read_named(rdisk, "ZED.TS")
+        pw_ok = teacher_pw.check(student.read_named(rdisk, "TEACHER.PW"), "abcd")
+    except (SystemExit, ValueError) as exc:
+        check("teacher_review_disk", False, str(exc))
+        return
+    check("teacher_review_disk", pw_ok, "TEACHER.PW is not abcd")
+    if not pw_ok:
+        return
+    image = open(rdisk, "rb").read()
+    names = [e["name"][:-3].encode() for e in student.entries(image)
+             if e["name"].endswith(".TS")][:c["STU_SLOTS"]]
+    mx = c["MENU_ITEM_COL"] * 8 + 4
+
+    def click(row):
+        y = row * 8 + 4
+        poke_mouse(mon, lab, mx, y, 0)
+        poke_mouse(mon, lab, mx, y, 1)
+        poke_mouse(mon, lab, mx, y, 0)
+
+    def row_bytes(row):
+        return bytes(mon.peek(cell_addr(c, row, 0), 40))
+
+    with Emulator(rdisk) as mon:
+        ready = wait_ready(mon, lab)
+        if ready is not True:
+            check("teacher_review_boot", False, str(ready))
+            return
+        tap(mon, lab, by_name["return"])
+        click(c["MENU_ITEM1_ROW"])
+        sid = wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        type_chars(mon, lab, by_name, "abcd")
+        tap(mon, lab, by_name["return"])
+        sid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
+
+        # Roster rows, then Log out. The highlight reverses glyphs, so
+        # compare the low seven bits.
+        shown = []
+        for i in range(len(names) + 1):
+            raw = peek_chars(mon, cell_addr(
+                c, c["WHO_ROW0"] + 2 * i, c["MENU_ITEM_COL"]), 12)
+            shown.append(bytes(b & 0x7F for b in raw).rstrip(b" \x00"))
+        want = names + [b"Log out"]
+        check("tlist_names",
+              sid == c["SCR_TLIST"] and shown == want
+              and mon.peek(lab["menu_count"])[0] == len(want),
+              "id=%d %r want %r" % (sid, shown, want))
+
+        # Click ADA. The review must match the file, row by row.
+        ada_i = names.index(b"ADA")
+        click(c["WHO_ROW0"] + 2 * ada_i)
+        sid = wait_sid(mon, lab, c["SCR_REVIEW"], timeout=30)
+        check("tlist_click", sid == c["SCR_REVIEW"], "id=%d" % sid)
+        got = student.decode(ada_raw)
+        expect = review_rows_expected(c, got)
+        bad = [(r, row_bytes(r), want) for r, want in expect
+               if row_bytes(r) != want]
+        head = peek_chars(mon, cell_addr(c, c["REV_TITLE_ROW"], 0), 12)
+        check("review_rows",
+              expect and not bad and head == b" SCORES  ADA",
+              "%d rows, bad %r head %r" % (len(expect), bad[:2], head))
+        first = expect[1][0] if len(expect) > 1 else c["REV_TOP_ROW"]
+        stars = row_bytes(first)[c["REV_STAR_COL"]:c["REV_STAR_COL"] + 3]
+        star_ink = cell_ink(mon, c, first, c["REV_STAR_COL"])
+        check("review_stars",
+              all(s in (c["STAR_CH"], c["STAR_EMPTY"]) for s in stars)
+              and (got["stars"][0] == 0 or star_ink == c["COL_STAR"]),
+              "%r ink=%d" % (stars, star_ink))
+        check("shot_review", shot(mon, os.path.join(
+            ROOT, "build", "shots", "12_review.png")))
+        click(c["REV_BACK_ROW"])
+        sid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=15)
+        check("review_click_back", sid == c["SCR_TLIST"], "id=%d" % sid)
+
+        # The empty student says so.
+        zed_i = names.index(b"ZED") if b"ZED" in names else -1
+        if zed_i >= 0:
+            click(c["WHO_ROW0"] + 2 * zed_i)
+            sid = wait_sid(mon, lab, c["SCR_REVIEW"], timeout=30)
+            none = peek_chars(mon, cell_addr(
+                c, c["REV_TOP_ROW"], c["REV_LABEL_COL"]), c["REV_NONE_LEN"])
+            check("review_empty",
+                  sid == c["SCR_REVIEW"] and none == b"NO LESSONS PASSED YET",
+                  "id=%d %r" % (sid, none))
+            tap(mon, lab, by_name["B"], shift=1)
+            wait_sid(mon, lab, c["SCR_TLIST"], timeout=15)
+        else:
+            check("review_empty", False, "ZED.TS not listed %r" % names)
+
+        click(c["WHO_ROW0"] + 2 * len(names))
+        sid = wait_sid(mon, lab, c["SCR_ROLE"], timeout=15)
+        check("tlist_click_logout",
+              sid == c["SCR_ROLE"] and mon.peek(lab["stu_on"])[0] == 0,
+              "id=%d on=%d" % (sid, mon.peek(lab["stu_on"])[0]))
+    check("teacher_no_save",
+          student.read_named(rdisk, "ADA.TS") == ada_raw
+          and student.read_named(rdisk, "ZED.TS") == zed_raw)
+
+
 def main():
     disk, lbl_path = sys.argv[1], sys.argv[2]
     lab = labels(lbl_path)
@@ -2531,6 +2696,9 @@ def main():
     if not fails:
         time.sleep(0.5)
         check_meteor(disk, lab, c, by_name, check)
+    if not fails:
+        time.sleep(0.5)
+        check_teacher_review(disk, lab, c, by_name, check)
     return 1 if fails else 0
 
 

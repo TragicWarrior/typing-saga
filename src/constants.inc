@@ -215,10 +215,10 @@ ROLE_TITLE_COL  = 14
 ROLE_TITLE_LEN  = 12
 ROLE_STUDENT_LEN = 7
 ROLE_TEACHER_LEN = 7
-; Teacher placeholder screen, standing in for the student list.
-TEACH_TITLE_ROW = 2
-TEACH_TITLE_COL = 14
-TEACH_TITLE_LEN = 12
+; Teacher student list: the roster rows plus Log out.
+TLIST_TITLE_COL = 13
+TLIST_TITLE_LEN = 14
+LOGOUT_LEN      = 7
 ; Teacher password, TEACHER.PW on the disk. 16 bytes: version, length,
 ; the 12 folded bytes walked with a running add, a sum check over
 ; +0..+13, a zero. A folded byte is the PETSCII letter or digit,
@@ -534,6 +534,40 @@ STU_NAME_MAX    = 12
 WHO_ROW0        = 6
 WHO_TITLE_COL   = 13
 WHO_TITLE_LEN   = 13
+; Teacher score review. One row per completed stop, zone by zone, a
+; blank row between zones, nothing past REV_LAST_ROW. Print report and
+; Back sit under the table; row 22 stays free for messages.
+REV_TITLE_ROW   = 0
+REV_TITLE_COL   = 1
+REV_SCORES_LEN  = 6
+REV_NAME_COL    = 9
+REV_INFO_ROW    = 1
+REV_SESS_COL    = 1
+REV_SESS_LEN    = 8
+REV_SESS_NUM_COL = 10
+REV_LAYOUT_COL  = 17
+REV_TOP_ROW     = 3
+REV_LAST_ROW    = 18
+REV_LABEL_COL   = 1
+REV_LESSON_LEN  = 6
+REV_NUM_COL     = 8
+REV_KIND_LEN    = 4
+REV_STAR_COL    = 12
+REV_STARS       = 3
+REV_WPM_LAB_COL = 17
+REV_WPM_COL     = 21
+REV_ACC_LAB_COL = 26
+REV_ACC_COL     = 30
+REV_LAB_LEN     = 3
+REV_NONE_LEN    = 21
+REV_PRINT_ROW   = 20
+REV_BACK_ROW    = 21
+REV_PRINT_LEN   = 12
+REV_ZONE_STEP   = 8
+; An empty teacher list says so under the Log out row.
+TLIST_EMPTY_ROW = WHO_ROW0 + 4
+TLIST_EMPTY_COL = 12
+TLIST_EMPTY_LEN = 15
 NEW_LEN         = 11
 NEW_TITLE_COL   = 14
 NAME_ROW        = 6

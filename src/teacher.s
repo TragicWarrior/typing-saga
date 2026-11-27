@@ -20,6 +20,15 @@ pw_flen:        .res 1
 pw_mode:        .res 1               ; PW_MODE_*
 pw_enc:         .res PW_FILE_SIZE    ; pw_encode output
 pw_file:        .res PW_FILE_SIZE    ; bytes read from TEACHER.PW
+rv_row:         .res 1               ; review row being drawn
+rv_z:           .res 1               ; zone index, 0-based
+rv_i:           .res 1               ; pass index within the zone
+rv_n:           .res 1               ; stops to show in this zone
+rv_k:           .res 1               ; flat index z * 8 + i
+rv_kind:        .res 1               ; stop kind from stops.inc
+rv_num:         .res 1               ; lesson number from stops.inc
+rv_any:         .res 1               ; 1 once a zone has been drawn
+rv_j:           .res 1               ; star counter
 
 .segment "TCODE"
 
@@ -40,32 +49,519 @@ teach_start:
 @mode:  sta pw_mode
         jmp show_pw
 
-; teach_start_list: for now the TEACHER MODE placeholder, until the
-; student list lands here. BACK goes to the role screen.
-teach_start_list:
+; show_tlist: the teacher's student list. The roster is the disk
+; directory; a failed read still paints, then says so on row 22.
+show_tlist:
+        lda dir_ok
+        bne @fast
+        jsr disk_show
         jsr screen_off
         jsr face_main
         jsr clear_display
-        lda #<teach_title
+        jsr disk_show
+        jsr screen_on
+        jsr stu_catalog
+        jmp @paint
+@fast:  jsr screen_off
+        jsr face_main
+@paint: jsr screen_off
+        jsr clear_display
+        jsr draw_tlist
+        jsr draw_back_hint
+        jsr screen_on
+        jsr disk_msg
+        jmp flush_queue
+
+; draw_tlist: "PICK A STUDENT", the roster rows, and Log out. An empty
+; disk says so on its own row.
+draw_tlist:
+        lda #<tlist_title
         sta ptr
-        lda #>teach_title
+        lda #>tlist_title
         sta ptr + 1
-        lda #TEACH_TITLE_ROW
+        lda #MENU_TITLE_ROW
         sta draw_row
-        lda #TEACH_TITLE_COL
+        lda #TLIST_TITLE_COL
         sta draw_col
-        lda #TEACH_TITLE_LEN
+        lda #TLIST_TITLE_LEN
         sta draw_len
         lda #COL_TITLE
         sta draw_ink
         lda #0
         sta draw_rev
         jsr draw_text
-        lda #SCR_TLIST
+        lda #0
+        sta menu_count
+        sta menu_sel
+        ldx #0
+@slot:  cpx stu_n
+        beq @out
+        jsr times12
+        clc
+        adc #<stu_names
+        sta ptr
+        lda #>stu_names
+        adc #0
+        sta ptr + 1
+        lda ptr
+        sta menu_lo,x
+        lda ptr + 1
+        sta menu_hi,x
+        lda stu_len,x
+        sta menu_len,x
+        txa
+        asl
+        clc
+        adc #WHO_ROW0
+        sta menu_row,x
+        lda #MENU_ITEM_COL
+        sta menu_col,x
+        inc menu_count
+        inx
+        bne @slot
+@out:   lda #<tlist_logout
+        sta menu_lo,x
+        lda #>tlist_logout
+        sta menu_hi,x
+        lda #LOGOUT_LEN
+        sta menu_len,x
+        txa
+        asl
+        clc
+        adc #WHO_ROW0
+        sta menu_row,x
+        lda #MENU_ITEM_COL
+        sta menu_col,x
+        inc menu_count
+        lda stu_n
+        bne @setid
+@empty: lda #<tlist_empty
+        sta ptr
+        lda #>tlist_empty
+        sta ptr + 1
+        lda #TLIST_EMPTY_ROW
+        sta draw_row
+        lda #TLIST_EMPTY_COL
+        sta draw_col
+        lda #TLIST_EMPTY_LEN
+        sta draw_len
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+@setid: lda #SCR_TLIST
         sta screen_id
+        jmp draw_items
+
+; tlist_pick: the last row is Log out; the rest load that student and
+; open the review. A failed load says so and stays on the list.
+tlist_pick:
+        lda menu_sel
+        cmp stu_n
+        bne @load
+        jmp teach_logout
+@load:  jsr stu_load
+        bcs @bad
+        jmp show_review
+@bad:   jmp disk_msg
+
+; show_review: the loaded student's completed stops, read only. Title
+; and info rows, then zone by zone one row per passed stop (passed
+; stops are 0 .. prog_passed-1, road order). Print report and Back are
+; menu items under the table. Nothing here writes the student file.
+show_review:
+        jsr screen_off
+        jsr face_main
+        jsr clear_display
+        jsr rv_head
+        lda #REV_TOP_ROW
+        sta rv_row
+        lda #0
+        sta rv_any
+        sta rv_z
+@zone:  ldx rv_z
+        lda prog_passed,x
+        beq @nextz
+        cmp stop_count,x
+        bcc @fit
+        lda stop_count,x
+@fit:   sta rv_n
+        lda rv_row
+        cmp #REV_LAST_ROW + 1
+        bcs @done
+        lda #1
+        sta rv_any
+        jsr rv_zone_name
+        inc rv_row
+        lda #0
+        sta rv_i
+@stop:  lda rv_i
+        cmp rv_n
+        bcs @endz
+        lda rv_row
+        cmp #REV_LAST_ROW + 1
+        bcs @done
+        jsr rv_stop_row
+        inc rv_row
+        inc rv_i
+        jmp @stop
+@endz:  inc rv_row               ; a blank row between zones
+@nextz: inc rv_z
+        lda rv_z
+        cmp #ZONE_MAPS
+        bcc @zone
+@done:  lda rv_any
+        bne @items
+        lda #<rv_none
+        ldx #>rv_none
+        ldy #REV_NONE_LEN
+        jsr rv_text_at_top
+@items: jsr rv_items
         jsr draw_back_hint
         jsr screen_on
         jmp flush_queue
+
+; rv_head: "SCORES  NAME" on the title row, then SESSIONS n and the
+; layout name on the info row.
+rv_head:
+        lda #REV_TITLE_ROW
+        jsr blank_row
+        lda #<rv_scores
+        sta ptr
+        lda #>rv_scores
+        sta ptr + 1
+        lda #REV_TITLE_ROW
+        sta draw_row
+        lda #REV_TITLE_COL
+        sta draw_col
+        lda #REV_SCORES_LEN
+        sta draw_len
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda #<stu_name
+        sta ptr
+        lda #>stu_name
+        sta ptr + 1
+        lda #REV_NAME_COL
+        sta draw_col
+        lda name_len
+        sta draw_len
+        jsr draw_text
+        lda #REV_INFO_ROW
+        jsr blank_row
+        lda #<rv_sess
+        sta ptr
+        lda #>rv_sess
+        sta ptr + 1
+        lda #REV_INFO_ROW
+        sta draw_row
+        lda #REV_SESS_COL
+        sta draw_col
+        lda #REV_SESS_LEN
+        sta draw_len
+        lda #COL_TEXT
+        sta draw_ink
+        jsr draw_text
+        lda sessions
+        sta div_n
+        lda sessions + 1
+        sta div_n + 1
+        lda #REV_INFO_ROW
+        jsr row_addr
+        ldy #REV_SESS_NUM_COL
+        jsr rv_u16
+        lda prog_layout
+        bne @c64
+        lda #<lay_pc
+        sta ptr
+        lda #>lay_pc
+        sta ptr + 1
+        lda #LAY_PC_LEN
+        bne @lay
+@c64:   lda #<lay_c64
+        sta ptr
+        lda #>lay_c64
+        sta ptr + 1
+        lda #LAY_C64_LEN
+@lay:   sta draw_len
+        lda #REV_INFO_ROW
+        sta draw_row
+        lda #REV_LAYOUT_COL
+        sta draw_col
+        lda #COL_TEXT
+        sta draw_ink
+        jmp draw_text
+
+; rv_zone_name: the zone's name on rv_row, in the title colour.
+rv_zone_name:
+        lda rv_row
+        jsr blank_row
+        lda rv_z
+        bne @z2
+        lda #<zone_nm1
+        sta ptr
+        lda #>zone_nm1
+        sta ptr + 1
+        lda #ZONE1_NAME_LEN
+        bne @put
+@z2:    lda #<zone_nm2
+        sta ptr
+        lda #>zone_nm2
+        sta ptr + 1
+        lda #ZONE2_NAME_LEN
+@put:   sta draw_len
+        lda rv_row
+        sta draw_row
+        lda #REV_LABEL_COL
+        sta draw_col
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jmp draw_text
+
+; rv_stop_row: one stop on rv_row. Label (LESSON n, GAME or TEST),
+; three stars, best WPM and best accuracy. rv_z and rv_i pick it.
+rv_stop_row:
+        lda rv_row
+        jsr blank_row
+        ldx rv_i
+        lda rv_z
+        bne @z2
+        lda stop_kind_z1,x
+        sta rv_kind
+        lda stop_num_z1,x
+        jmp @num
+@z2:    lda stop_kind_z2,x
+        sta rv_kind
+        lda stop_num_z2,x
+@num:   sta rv_num
+        lda rv_z
+        asl
+        asl
+        asl                     ; zone * REV_ZONE_STEP (8)
+        clc
+        adc rv_i
+        sta rv_k
+        jsr rv_label
+        jsr rv_stars
+        lda #<rv_wpm
+        ldx #>rv_wpm
+        ldy #REV_WPM_LAB_COL
+        jsr rv_lab
+        ldx rv_k
+        lda best_wpm,x
+        ldy #REV_WPM_COL
+        jsr rv_three
+        lda #<rv_acc
+        ldx #>rv_acc
+        ldy #REV_ACC_LAB_COL
+        jsr rv_lab
+        ldx rv_k
+        lda best_acc,x
+        ldy #REV_ACC_COL
+        jsr rv_three
+        lda #$25                ; '%'
+        sta (cptr),y
+        rts
+
+; rv_label: LESSON and its number, or GAME, or TEST, on rv_row.
+rv_label:
+        lda rv_kind
+        cmp #NT_LESSON
+        bne @game
+        lda #<rv_lesson
+        sta ptr
+        lda #>rv_lesson
+        sta ptr + 1
+        lda #REV_LESSON_LEN
+        jsr rv_label_text
+        lda rv_row
+        jsr row_addr
+        ldy #REV_NUM_COL
+        lda rv_num
+        clc
+        adc #$30
+        sta (cptr),y
+        rts
+@game:  cmp #NT_GAME
+        bne @test
+        lda #<rv_game
+        sta ptr
+        lda #>rv_game
+        sta ptr + 1
+        lda #REV_KIND_LEN
+        jmp rv_label_text
+@test:  lda #<rv_test
+        sta ptr
+        lda #>rv_test
+        sta ptr + 1
+        lda #REV_KIND_LEN
+        ; fall through
+
+; rv_label_text: ptr is the label, A its length, drawn at REV_LABEL_COL.
+rv_label_text:
+        sta draw_len
+        lda rv_row
+        sta draw_row
+        lda #REV_LABEL_COL
+        sta draw_col
+        lda #COL_TEXT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jmp draw_text
+
+; rv_lab: A / X is a three-letter label, Y its column on rv_row.
+rv_lab:
+        sta ptr
+        stx ptr + 1
+        sty draw_col
+        lda #REV_LAB_LEN
+        sta draw_len
+        lda rv_row
+        sta draw_row
+        lda #COL_TEXT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jmp draw_text
+
+; rv_three: A is 0-255, Y the column on rv_row. Three cells, spaces for
+; leading zeros. Y comes back past the field, cptr is the row.
+rv_three:
+        sta div_n
+        lda #0
+        sta div_n + 1
+        tya
+        pha
+        lda rv_row
+        jsr row_addr
+        pla
+        tay
+        jmp three_here
+
+; rv_stars: prog_stars[rv_k] filled stars, the rest hollow, three in all.
+; Earned stars use COL_STAR, hollow ones COL_TEXT.
+rv_stars:
+        lda rv_row
+        jsr row_addr
+        ldy #REV_STAR_COL
+        lda #0
+        sta rv_j
+@s:     ldx rv_k
+        lda rv_j
+        cmp prog_stars,x
+        bcc @got
+        lda #STAR_EMPTY
+        ldx #COL_TEXT
+        bne @put
+@got:   lda #STAR_CH
+        ldx #COL_STAR
+@put:   sta (cptr),y
+        lda cptr + 1
+        pha
+        clc
+        adc #>(COLORRAM - SCREEN)
+        sta cptr + 1
+        txa
+        sta (cptr),y
+        pla
+        sta cptr + 1
+        iny
+        inc rv_j
+        lda rv_j
+        cmp #REV_STARS
+        bne @s
+        rts
+
+; rv_u16: div_n is the value (0-65535), cptr the row, Y the column.
+; No leading zeros; zero is "0". The digits go on the stack first.
+rv_u16:
+        lda #0
+        sta rv_j
+@div:   lda #10
+        sta div_d
+        lda #0
+        sta div_d + 1
+        tya
+        pha
+        jsr div16
+        pla
+        tay
+        lda div_r
+        pha
+        inc rv_j
+        lda div_n
+        ora div_n + 1
+        bne @div
+@emit:  pla
+        clc
+        adc #$30
+        sta (cptr),y
+        iny
+        dec rv_j
+        bne @emit
+        rts
+
+; rv_text_at_top: A / X / Y is a message, drawn on REV_TOP_ROW.
+rv_text_at_top:
+        sta ptr
+        stx ptr + 1
+        sty draw_len
+        lda #REV_TOP_ROW
+        jsr blank_row
+        lda #REV_TOP_ROW
+        sta draw_row
+        lda #REV_LABEL_COL
+        sta draw_col
+        lda #COL_TEXT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jmp draw_text
+
+; rv_items: Print report and Back under the table, screen id set
+; before draw_items so a hover lands on this screen.
+rv_items:
+        lda #2
+        sta menu_count
+        lda #0
+        sta menu_sel
+        lda #<rv_print
+        sta menu_lo
+        lda #>rv_print
+        sta menu_hi
+        lda #REV_PRINT_LEN
+        sta menu_len
+        lda #REV_PRINT_ROW
+        sta menu_row
+        lda #MENU_ITEM_COL
+        sta menu_col
+        lda #<ui_back
+        sta menu_lo + 1
+        lda #>ui_back
+        sta menu_hi + 1
+        lda #SET_BACK_LEN
+        sta menu_len + 1
+        lda #REV_BACK_ROW
+        sta menu_row + 1
+        lda #MENU_ITEM_COL
+        sta menu_col + 1
+        lda #SCR_REVIEW
+        sta screen_id
+        jmp draw_items
+
+; review_pick: item 0 is Print report (task 5 fills it in), item 1 Back.
+review_pick:
+        lda menu_sel
+        beq @print
+        jmp show_tlist
+@print: rts
 
 ; teach_logout: the teacher leaves. The roster closes, the role screen
 ; asks again.
@@ -484,7 +980,7 @@ pw_submit:
         ldx #>pw_msg_bad
         ldy #PW_BADFILE_LEN
         jmp pw_msg
-@good:  jmp teach_start_list
+@good:  jmp show_tlist
 @set1:  ldx #0
 @cp:    lda pw_buf,x
         sta pw_first,x
@@ -510,7 +1006,7 @@ pw_submit:
 @write: jsr pw_encode
         jsr pw_write
         bcs @stay
-        jmp teach_start_list
+        jmp show_tlist
 @nomatch:
         lda #PW_MODE_SET1
         sta pw_mode
@@ -523,8 +1019,33 @@ pw_submit:
 
 .segment "TRODATA"
 
-teach_title:
-        .byte "TEACHER MODE"
+; The scored stops per zone, generated by tools/gen_map.py.
+.include "gen/stops.inc"
+
+tlist_title:
+        .byte "PICK A STUDENT"
+tlist_empty:
+        .byte "NO STUDENTS YET"
+tlist_logout:
+        .byte "Log out"
+rv_scores:
+        .byte "SCORES"
+rv_sess:
+        .byte "SESSIONS"
+rv_lesson:
+        .byte "LESSON"
+rv_game:
+        .byte "GAME"
+rv_test:
+        .byte "TEST"
+rv_wpm:
+        .byte "WPM"
+rv_acc:
+        .byte "ACC"
+rv_print:
+        .byte "Print report"
+rv_none:
+        .byte "NO LESSONS PASSED YET"
 pw_fname:
         .byte "TEACHER.PW"
 pw_enter:

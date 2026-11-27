@@ -616,8 +616,11 @@ nav_back:
         bne @pw
         jmp show_who
 @pw:    cmp #SCR_PW
-        bne @tlist
+        bne @review
         jmp show_role
+@review: cmp #SCR_REVIEW
+        bne @tlist
+        jmp show_tlist
 @tlist: cmp #SCR_TLIST
         bne @map
         jmp teach_logout
@@ -682,6 +685,12 @@ activate:
         bne @res
         jmp tunnel_go
 @res:   cmp #SCR_RESULT
-        bne @out
+        bne @tlist
         jmp lesson_commit
+@tlist: cmp #SCR_TLIST
+        bne @review
+        jmp tlist_pick
+@review: cmp #SCR_REVIEW
+        bne @out
+        jmp review_pick
 @out:   rts
