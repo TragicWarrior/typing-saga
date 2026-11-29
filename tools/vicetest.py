@@ -2976,16 +2976,17 @@ def main():
         tap(mon, lab, by_name["stop"])
         tap(mon, lab, by_name["return"])
 
-        # The tunnel is one neighbour of the start, lesson 1 another.
-        # Both cursor directions have to move the traveller.
-        key, shift = edge_key(z1, z1["start"], _tun_i)
+        # Lesson 1 is the start's only neighbour (the tunnel sits past
+        # the castle). Both cursor directions have to move the traveller:
+        # out to lesson 1 and back to the start.
+        key, shift = edge_key(z1, z1["start"], lesson_i)
         tap(mon, lab, by_name[key], shift=shift)
-        got = wait_node(mon, lab, _tun_i)
-        check("walk_left", got == _tun_i, "node=%s" % got)
-        key, shift = edge_key(z1, _tun_i, z1["start"])
+        got = wait_node(mon, lab, lesson_i)
+        check("walk_right", got == lesson_i, "node=%s" % got)
+        key, shift = edge_key(z1, lesson_i, z1["start"])
         tap(mon, lab, by_name[key], shift=shift)
         got = wait_node(mon, lab, z1["start"])
-        check("walk_right", got == z1["start"], "node=%s" % got)
+        check("walk_left", got == z1["start"], "node=%s" % got)
         key, shift = edge_key(z1, z1["start"], lesson_i)
         tap(mon, lab, by_name[key], shift=shift)
         got = wait_node(mon, lab, lesson_i)
@@ -3324,30 +3325,26 @@ def main():
               "passed=%d ink=%d bar=%r" % (
                   mon.peek(lab["prog_passed"])[0], passed_ink, passed_bar))
 
+        # The tunnel sits past the castle. Before the castle is passed a
+        # click on it does not bring the traveller there.
+        here_was = mon.peek(lab["map_node"])[0]
         tx = tunnel["col"] * 8 + 4
         ty = tunnel["row"] * 8 + 4
         poke_mouse(mon, lab, tx, ty, 1)
         poke_mouse(mon, lab, tx, ty, 0)
-        got = wait_node(mon, lab, _tun_i)
-        check("click_tunnel", got == _tun_i, "node=%s" % got)
-        tap(mon, lab, by_name["return"])
-        meadow = peek_chars(
-            mon, cell_addr(c, c["MENU_ITEM0_ROW"], c["MENU_ITEM_COL"]),
-            c["ZONE1_NAME_LEN"])
-        other = peek_chars(
-            mon, cell_addr(c, c["MENU_ITEM1_ROW"], c["MENU_ITEM_COL"]),
-            c["ZONE2_NAME_LEN"])
-        check("tunnel_one",
-              mon.peek(lab["screen_id"])[0] == c["SCR_TUNNEL"]
-              and meadow == b"HOME MEADOW" and other != b"TOP RIDGE",
-              "id=%d %r %r" % (mon.peek(lab["screen_id"])[0], meadow, other))
-        tun_hint = peek_chars(mon, cell_addr(
-            c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
-        check("tunnel_b_hint", tun_hint == b"SHIFT+B = BACK", repr(tun_hint))
-        tap(mon, lab, by_name["B"])
-        check("tunnel_b",
-              mon.peek(lab["screen_id"])[0] == c["SCR_MAP"],
-              "id=%d" % mon.peek(lab["screen_id"])[0])
+        got = wait_node(mon, lab, _tun_i, timeout=4)
+        check("tunnel_locked",
+              got != _tun_i and mon.peek(lab["screen_id"])[0] == c["SCR_MAP"],
+              "node=%s was=%d" % (got, here_was))
+        # Let any partial walk toward the castle finish, then put the
+        # traveller back where it was for the rest of the road checks.
+        deadline = time.time() + 10
+        while mon.peek(lab["walk_on"])[0] and time.time() < deadline:
+            time.sleep(0.05)
+        mon.poke_many([
+            (lab["map_node"], here_was),
+            (lab["prog_node"], here_was),
+        ])
 
         # Lesson 1 is already passed. The walk passes the rest in
         # road order and stops on the gate, which this poke then takes.
@@ -3418,6 +3415,30 @@ def main():
               "zone=%d bg=%d %r node=%d" % (
                   mon.peek(lab["prog_zone"])[0], vic_color(mon, 0xD021),
                   meadow, mon.peek(lab["map_node"])[0]))
+
+        # Zone 1 is passed now, so its tunnel past the castle is open:
+        # walk the whole road to it and it offers both zones.
+        got = walk_nodes(mon, lab, by_name, z1, z1["start"], _tun_i)
+        check("click_tunnel", got == _tun_i, "node=%s want=%d" % (
+            got, _tun_i))
+        tap(mon, lab, by_name["return"])
+        meadow = peek_chars(
+            mon, cell_addr(c, c["MENU_ITEM0_ROW"], c["MENU_ITEM_COL"]),
+            c["ZONE1_NAME_LEN"])
+        other = peek_chars(
+            mon, cell_addr(c, c["MENU_ITEM1_ROW"], c["MENU_ITEM_COL"]),
+            c["ZONE2_NAME_LEN"])
+        check("tunnel_one",
+              mon.peek(lab["screen_id"])[0] == c["SCR_TUNNEL"]
+              and meadow == b"HOME MEADOW" and other == b"TOP RIDGE",
+              "id=%d %r %r" % (mon.peek(lab["screen_id"])[0], meadow, other))
+        tun_hint = peek_chars(mon, cell_addr(
+            c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
+        check("tunnel_b_hint", tun_hint == b"SHIFT+B = BACK", repr(tun_hint))
+        tap(mon, lab, by_name["B"])
+        check("tunnel_b",
+              mon.peek(lab["screen_id"])[0] == c["SCR_MAP"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
         check_report(mon, lab, c, by_name, check)
 
     check_report_file(check)

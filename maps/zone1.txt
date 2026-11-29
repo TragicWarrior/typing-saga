@@ -21,12 +21,12 @@ col passed 6
 layout
 BBB.T,.TT...HH.TTBB
 B.S==1===2..HH.,T.B
-T,=..,...=.,..BB...
-B.U.WWWW.=.T......T
+T,...,...=.,..BB...
+B...WWWW.=.T......T
 ...WWWWWW3====G.HH.
 ,.FWWWWWW,..T.=.HH.
 B..WWWWW..F...=..F.
 BB..4=========+.BBT
 T.,.=.TT.,..F.....B
-..F.5=====XX.HH.,.B
-BBBB.,F...XX.HH.BBB
+..F.5=====XX=U.HH.B
+BBBB.,F...XX...HHBB
