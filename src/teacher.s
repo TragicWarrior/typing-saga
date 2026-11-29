@@ -42,6 +42,7 @@ tp_total:       .res 1               ; stops printed, for the PASSED line
 teach_start:
         lda #0
         sta pw_change
+        sta teach_play
         jsr pw_read
         bcc @enter
         cmp #DOS_MISSING
@@ -900,9 +901,9 @@ teach_logout:
         sta stu_on
         jmp show_role
 
-; show_thome: the teacher's home. Students, Change password, Log out.
-; Ends at flush_queue like the other screens, so a jsr caller (the
-; changed-password notice) can draw after it returns.
+; show_thome: the teacher's home. Students, Play lessons, Change
+; password, Log out. Ends at flush_queue like the other screens, so a
+; jsr caller (the changed-password notice) can draw after it returns.
 show_thome:
         jsr screen_off
         jsr face_main
@@ -922,7 +923,7 @@ show_thome:
         lda #0
         sta draw_rev
         jsr draw_text
-        lda #3
+        lda #THOME_ITEMS
         sta menu_count
         lda #0
         sta menu_sel
@@ -936,26 +937,36 @@ show_thome:
         sta menu_row
         lda #MENU_ITEM_COL
         sta menu_col
-        lda #<thome_pw
+        lda #<thome_play
         sta menu_lo + 1
-        lda #>thome_pw
+        lda #>thome_play
         sta menu_hi + 1
-        lda #THOME_PW_LEN
+        lda #THOME_PLAY_LEN
         sta menu_len + 1
         lda #WHO_ROW0 + 2
         sta menu_row + 1
         lda #MENU_ITEM_COL
         sta menu_col + 1
-        lda #<tlist_logout
+        lda #<thome_pw
         sta menu_lo + 2
-        lda #>tlist_logout
+        lda #>thome_pw
         sta menu_hi + 2
-        lda #LOGOUT_LEN
+        lda #THOME_PW_LEN
         sta menu_len + 2
         lda #WHO_ROW0 + 4
         sta menu_row + 2
         lda #MENU_ITEM_COL
         sta menu_col + 2
+        lda #<tlist_logout
+        sta menu_lo + 3
+        lda #>tlist_logout
+        sta menu_hi + 3
+        lda #LOGOUT_LEN
+        sta menu_len + 3
+        lda #WHO_ROW0 + 6
+        sta menu_row + 3
+        lda #MENU_ITEM_COL
+        sta menu_col + 3
         lda #SCR_THOME
         sta screen_id
         jsr draw_items
@@ -963,14 +974,18 @@ show_thome:
         jsr screen_on
         jmp flush_queue
 
-; thome_pick: Students loads the roster, Change password opens the
-; entry, Log out goes back to the role screen.
+; thome_pick: Students loads the roster, Play lessons enters the map
+; with every stop open, Change password opens the entry, Log out goes
+; back to the role screen.
 thome_pick:
         lda menu_sel
         beq @students
         cmp #1
+        beq @play
+        cmp #2
         beq @change
         jmp teach_logout
+@play:  jmp teach_play_start
 @change: jmp pw_change_start
 @students: jmp show_tlist
 
@@ -1573,5 +1588,7 @@ thome_title:
         .byte "TEACHER"
 thome_students:
         .byte "Students"
+thome_play:
+        .byte "Play lessons"
 thome_pw:
         .byte "Change password"

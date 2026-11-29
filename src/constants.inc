@@ -259,7 +259,9 @@ PW_CHANGED_LEN  = 16
 THOME_TITLE_COL = 16
 THOME_TITLE_LEN = 7
 THOME_STUDENTS_LEN = 8
+THOME_PLAY_LEN    = 12
 THOME_PW_LEN      = 15
+THOME_ITEMS       = 4           ; Students, Play lessons, Change pw, Log out
 TLIST_BACK_LEN  = 4             ; "Back", the teacher list's last row
 BACK_HINT_ROW   = 24
 BACK_HINT_COL   = 13
@@ -407,6 +409,11 @@ ZONE2_NAME_LEN  = 9
 PROG_FILE_VER   = 1
 PROG_PASSED_OFF = 5
 PROG_STARS_OFF  = 13
+; Teacher play: every stop in the zone is open. 8 is past the last
+; pass index, so a stop never matches prog_passed and the frontier
+; never advances. prog_open opens every zone that has a map file.
+PLAY_ALL_PASSED = 8
+PLAY_OPEN_ZONES = (1 << ZONE_MAPS) - 1
 
 ; Lesson text lives in the zone image. Header bytes 10 and 11 are the
 ; directory's offset from MAP_BASE. A drill holds the cursor on a wrong
