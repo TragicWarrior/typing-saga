@@ -29,9 +29,8 @@
 ;   $9000-$9FFF  VIC character ROM (CPU RAM if BASIC is out; not for the VIC)
 ;   $A000-$A7FF  this zone's map charset. Nothing else uses it. The VIC
 ;                sees RAM here. load_module unpacks z1chr / z2chr in place.
-;   $A800-$AFFD  unused
-;   $AFFE-$AFFF  packed load word for the TEACH module
-;   $B000-$BDFF  TEACH module, unpacked by load_module (code and text)
+;   $A800-$A801  packed load word for the TEACH module
+;   $A802-$BDFF  TEACH module, unpacked by load_module (code and text)
 ;   $BE00-$BFFF  teacher BSS
 ;   $C000-       resident loader. Later modules call load_module here.
 ;   $D800-$DBE7  colour RAM
@@ -46,7 +45,7 @@ SCREEN          = $8400
 FONT            = $8800
 COLORRAM        = $D800
 MAIN_ENTRY      = $0801
-TEACH_BASE      = $B000
+TEACH_BASE      = $A802
 LOADER          = $C000
 
 ; VIC mode. D016_MODE is multicolor (bit 4) and 40 columns (bit 3).

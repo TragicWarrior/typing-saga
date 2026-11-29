@@ -2032,6 +2032,69 @@ def check_teacher_play(disk, lab, c, by_name, check):
               before[0], after[0], before[1] == after[1]))
 
 
+def check_teacher_room(disk, lab, c, by_name, check):
+    """The TEACH module moved down to $A802 must not touch the map charset at
+    $A000-$A7FF. Load the charset as a student (zone 1 map), quit to the title
+    screen, then log in as the teacher: TEACH loads now while teach_loaded was
+    0, and the charset bytes must still equal build/chr1.prg's body."""
+    rdisk = os.path.join(ROOT, "build", "teach-room.d64")
+    shutil.copyfile(disk, rdisk)
+    z1 = gen_map.build(os.path.join(ROOT, "maps", "zone1.txt"))
+    start_i, start_node = node_named(z1, gen_map.START)
+    mx = c["MENU_ITEM_COL"] * 8 + 4
+
+    def click(m, row):
+        y = row * 8 + 4
+        poke_mouse(m, lab, mx, y, 0)
+        poke_mouse(m, lab, mx, y, 1)
+        poke_mouse(m, lab, mx, y, 0)
+
+    with Emulator(rdisk) as mon:
+        ready = wait_ready(mon, lab)
+        if ready is not True:
+            check("troom_boot", False, str(ready))
+            return
+        # Student first: title -> role -> who -> menu -> map loads the zone 1
+        # charset at $A000. Four returns walk the whole chain.
+        for _ in range(4):
+            tap(mon, lab, by_name["return"])
+        settled = wait_settled_map(
+            mon, lab, c, 1, z1["name"], start_i, start_node)
+        check("troom_student_map",
+              settled and mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
+              and mon.peek(lab["prog_zone"])[0] == 1
+              and mon.peek(lab["teach_loaded"])[0] == 0,
+              "settled=%s id=%d zone=%d loaded=%d" % (
+                  settled, mon.peek(lab["screen_id"])[0],
+                  mon.peek(lab["prog_zone"])[0],
+                  mon.peek(lab["teach_loaded"])[0]))
+        if not settled:
+            return
+        # Quit to the title screen; the charset stays resident at $A000.
+        tap(mon, lab, by_name["Q"])
+        check("troom_quit",
+              wait_sid(mon, lab, c["SCR_TITLE"], timeout=30) == c["SCR_TITLE"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+        # Teacher login: TEACH loads here, after the charset is in place.
+        tap(mon, lab, by_name["return"])
+        click(mon, c["MENU_ITEM1_ROW"])
+        wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        type_chars(mon, lab, by_name, "abcd")
+        tap(mon, lab, by_name["return"])
+        sid = wait_sid(mon, lab, c["SCR_THOME"], timeout=30)
+        chr1_prg = open(
+            os.path.join(ROOT, "build", "chr1.prg"), "rb").read()[2:]
+        charset = bytes(mon.peek(c["MAP_FONT"], 2048))
+        check("teach_room",
+              sid == c["SCR_THOME"]
+              and mon.peek(lab["teach_loaded"])[0] == 1
+              and len(chr1_prg) == 2048
+              and charset == chr1_prg,
+              "id=%d loaded=%d charset n=%d match=%s" % (
+                  sid, mon.peek(lab["teach_loaded"])[0], len(chr1_prg),
+                  charset == chr1_prg))
+
+
 def check_roster_paging(disk, lab, c, by_name, check):
     """Who's typing is paged: STU_SLOTS names, a More/First row, then New
     student. Eight students force two pages. name_on_disk refuses a name
@@ -2875,8 +2938,8 @@ def main():
                   mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021),
                   zone_name, mon.peek(lab["map_node"])[0], sx, sy, sh, d018,
                   mon.peek(0xD01C)[0], vic_color(mon, 0xD025),
-                  vic_color(mon, 0xD026), vic_color(mon, 0xD028),
-                  chr1 == z1["charset"]))
+                   vic_color(mon, 0xD026), vic_color(mon, 0xD028),
+                   chr1 == z1["charset"]))
         bar = bytes(mon.peek(cell_addr(c, 24, 2), 5))
         blank_bar = bytes(mon.peek(cell_addr(c, 23, 1), 8))
         check("map_back_hint", bar == b"START" and blank_bar == b" " * 8,
@@ -3460,6 +3523,9 @@ def main():
     if not fails:
         time.sleep(0.5)
         check_teacher_play(disk, lab, c, by_name, check)
+    if not fails:
+        time.sleep(0.5)
+        check_teacher_room(disk, lab, c, by_name, check)
     return 1 if fails else 0
 
 

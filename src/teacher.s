@@ -1,5 +1,5 @@
 ; Teacher mode, its own module on the disk. load_teach unpacks it at
-; $B000 when the role screen picks teacher. It runs alongside MAIN: it
+; $A802 when the role screen picks teacher. It runs alongside MAIN: it
 ; may call any MAIN routine and touch any MAIN variable, and MAIN may
 ; only jump here once teach_loaded is set.
 ;

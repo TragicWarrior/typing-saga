@@ -96,7 +96,7 @@ bfs_par:        .res 9
 tunnel_id:      .res 4
 dbg_pass:       .res 1
 dbg_stars:      .res 1
-teach_loaded:   .res 1          ; TEACH module is resident at $B000
+teach_loaded:   .res 1          ; TEACH module is resident at $A802
 teach_play:     .res 1          ; teacher is playing a lesson, not reviewing
 
 .segment "CODE"
