@@ -413,7 +413,7 @@ PROG_STARS_OFF  = 13
 ; pass index, so a stop never matches prog_passed and the frontier
 ; never advances. prog_open opens every zone that has a map file.
 PLAY_ALL_PASSED = 8
-PLAY_OPEN_ZONES = (1 << ZONE_MAPS) - 1
+PLAY_OPEN_ZONES = (1 << ZONE_MAPS) - 1    ; 3, zones 1 and 2
 
 ; Lesson text lives in the zone image. Header bytes 10 and 11 are the
 ; directory's offset from MAP_BASE. A drill holds the cursor on a wrong

@@ -1838,11 +1838,21 @@ def check_teacher_play(disk, lab, c, by_name, check):
     start_i, start_node = node_named(z1, gen_map.START)
     game_i, _game = node_named(z1, gen_map.GAME)
     tun_i, _tun = node_named(z1, gen_map.TUNNEL)
+    gate1_i, _g1 = node_named(z1, gen_map.GATE)
     z2_start_i, _z2s = node_named(z2, gen_map.START)
+    gate2_i, _g2 = node_named(z2, gen_map.GATE)
     play_open = (1 << c["ZONE_MAPS"]) - 1
     all_passed = c["PLAY_ALL_PASSED"]
-    before = sorted(e["name"] for e in student.entries(
-        open(rdisk, "rb").read()))
+    def disk_state():
+        """Directory names, and every .TS file's bytes."""
+        image = open(rdisk, "rb").read()
+        ents = student.entries(image)
+        files = {e["name"]: student.read_chain(image, e["track"], e["sector"])
+                 for e in ents if e["name"].endswith(".TS")}
+        return sorted(e["name"] for e in ents), files
+
+    before = disk_state()
+    scored = [n for n in before[0] if n.endswith(".TS")]
     mx = c["MENU_ITEM_COL"] * 8 + 4
 
     def click(m, row):
@@ -1918,8 +1928,23 @@ def check_teacher_play(disk, lab, c, by_name, check):
                   "enter=%s back=%s node=%d" % (
                       gid, back, mon.peek(lab["map_node"])[0]))
 
+        # Zone 1's test opens although nothing before it is passed. The
+        # gate's minute test runs on the lesson screen (SCR_LESSON).
+        got = walk_nodes(mon, lab, by_name, z1, game_i, gate1_i)
+        gid = back = 0
+        if got == gate1_i:
+            tap(mon, lab, by_name["return"])
+            gid = wait_sid(mon, lab, c["SCR_LESSON"], timeout=8)
+            tap(mon, lab, by_name["stop"])
+            back = wait_sid(mon, lab, c["SCR_MAP"], timeout=8)
+        check("tplay_gate_open_z1",
+              got == gate1_i and gid == c["SCR_LESSON"]
+              and back == c["SCR_MAP"],
+              "node=%s want=%d enter=%s back=%s" % (
+                  got, gate1_i, gid, back))
+
         # The gate no longer blocks: walk on to the tunnel.
-        got = walk_nodes(mon, lab, by_name, z1, game_i, tun_i)
+        got = walk_nodes(mon, lab, by_name, z1, gate1_i, tun_i)
         check("tplay_gate_z1", got == tun_i,
               "node=%s want=%d" % (got, tun_i))
 
@@ -1943,6 +1968,19 @@ def check_teacher_play(disk, lab, c, by_name, check):
                   "id=%d zone=%d node=%s" % (
                       sid, mon.peek(lab["prog_zone"])[0],
                       mon.peek(lab["map_node"])[0]))
+            # Zone 2's test opens too.
+            got = walk_nodes(mon, lab, by_name, z2, z2_start_i, gate2_i)
+            gid = back = 0
+            if got == gate2_i:
+                tap(mon, lab, by_name["return"])
+                gid = wait_sid(mon, lab, c["SCR_LESSON"], timeout=8)
+                tap(mon, lab, by_name["stop"])
+                back = wait_sid(mon, lab, c["SCR_MAP"], timeout=8)
+            check("tplay_gate_open_z2",
+                  got == gate2_i and gid == c["SCR_LESSON"]
+                  and back == c["SCR_MAP"],
+                  "node=%s want=%d enter=%s back=%s" % (
+                      got, gate2_i, gid, back))
 
         # BACK from the map returns to the home screen, not the student menu.
         tap(mon, lab, by_name["B"])
@@ -1951,27 +1989,47 @@ def check_teacher_play(disk, lab, c, by_name, check):
               sid == c["SCR_THOME"] and mon.peek(lab["teach_play"])[0] == 0,
               "id=%d play=%d" % (sid, mon.peek(lab["teach_play"])[0]))
 
-        # The roster still loads after playing.
+        # The roster still loads after playing. Open the first student's
+        # review: stu_load sets stu_on and fills the stars. Then Back,
+        # Back, Play lessons again: stu_on is 0 and no star or name of
+        # that student is left in RAM, so nothing can save over the file.
         click(mon, c["WHO_ROW0"])
-        sid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
-        check("tplay_after_review",
-              sid == c["SCR_TLIST"] and mon.peek(lab["teach_play"])[0] == 0,
-              "id=%d play=%d" % (sid, mon.peek(lab["teach_play"])[0]))
+        tid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
+        click(mon, c["WHO_ROW0"])
+        rid = wait_sid(mon, lab, c["SCR_REVIEW"], timeout=30)
+        rv_on = mon.peek(lab["stu_on"])[0]
+        rv_stars = sum(mon.peek(lab["prog_stars"], 64))
+        tap(mon, lab, by_name["B"], shift=1)
+        wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
         tap(mon, lab, by_name["B"], shift=1)
         wait_sid(mon, lab, c["SCR_THOME"], timeout=15)
-
-        # Play again, then Q quits to the title, teach_play cleared.
         click(mon, c["WHO_ROW0"] + 2)
-        wait_sid(mon, lab, c["SCR_MAP"], timeout=30)
+        sid = wait_sid(mon, lab, c["SCR_MAP"], timeout=30)
+        stars = sum(mon.peek(lab["prog_stars"], 64))
+        check("tplay_after_review",
+              tid == c["SCR_TLIST"] and rid == c["SCR_REVIEW"]
+              and rv_on == 1 and rv_stars > 0
+              and sid == c["SCR_MAP"] and mon.peek(lab["stu_on"])[0] == 0
+              and mon.peek(lab["name_len"])[0] == 0 and stars == 0
+              and mon.peek(lab["teach_play"])[0] == 1,
+              "tlist=%d review=%d rv_on=%d rv_stars=%d id=%d on=%d "
+              "name=%d stars=%d play=%d" % (
+                  tid, rid, rv_on, rv_stars, sid,
+                  mon.peek(lab["stu_on"])[0], mon.peek(lab["name_len"])[0],
+                  stars, mon.peek(lab["teach_play"])[0]))
+
+        # Q from that play session quits to the title, teach_play cleared.
         tap(mon, lab, by_name["Q"])
         sid = wait_sid(mon, lab, c["SCR_TITLE"], timeout=20)
         check("tplay_quit",
               sid == c["SCR_TITLE"] and mon.peek(lab["teach_play"])[0] == 0,
               "id=%d play=%d" % (sid, mon.peek(lab["teach_play"])[0]))
 
-    after = sorted(e["name"] for e in student.entries(
-        open(rdisk, "rb").read()))
-    check("tplay_nosave", before == after, "%r -> %r" % (before, after))
+    after = disk_state()
+    check("tplay_nosave",
+          before[0] == after[0] and before[1] == after[1] and bool(scored),
+          "%r -> %r, same bytes=%s" % (
+              before[0], after[0], before[1] == after[1]))
 
 
 def check_roster_paging(disk, lab, c, by_name, check):
