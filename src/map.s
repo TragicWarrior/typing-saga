@@ -53,6 +53,12 @@ leave_map:
         sta prog_node
         jsr save_face
         jsr stu_save
+        lda teach_play
+        beq @menu
+        lda #0
+        sta teach_play
+        jmp show_thome
+@menu:
         jsr show_menu
         jmp disk_msg
 
@@ -64,10 +70,38 @@ quit_map:
         sta walk_on
         lda map_node
         sta prog_node
+        lda #0
+        sta teach_play
         jsr save_face
         jsr stu_save
         jsr show_title
         jmp disk_msg
+
+; teach_play_start: the teacher plays any lesson, no gates. Every stop in
+; every zone is open (passed index 8 is past the last stop, so the
+; frontier never advances), both zones are reachable, and nothing is
+; saved: stu_on stays 0, so leave_map's stu_save is a no-op. BACK from
+; the map returns to the teacher home (see leave_map).
+teach_play_start:
+        jsr stu_fresh           ; clears stars/bests, zone 1, node none
+        lda #0
+        sta stu_on              ; stu_fresh set it to 1
+        sta name_len            ; no student name
+        lda #PLAY_OPEN_ZONES
+        sta prog_open           ; stu_fresh opened zone 1 only
+        lda #PLAY_ALL_PASSED
+        sta prog_passed
+        sta prog_passed + 1
+        sta prog_passed + 2
+        sta prog_passed + 3
+        sta prog_passed + 4
+        sta prog_passed + 5
+        sta prog_passed + 6
+        sta prog_passed + 7
+        lda #1
+        sta teach_play
+        jsr load_zone
+        jmp show_map
 
 ; save_face: a finished black frame with the floppy, screen on.
 ; DEN hides sprites, so the icon is shown only after the frame is

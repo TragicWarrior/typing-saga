@@ -1604,7 +1604,7 @@ def check_teacher_review(disk, lab, c, by_name, check):
         check("tlist_click_back",
               sid == c["SCR_THOME"],
               "id=%d" % sid)
-        click(mon, c["WHO_ROW0"] + 4)
+        click(mon, c["WHO_ROW0"] + 6)
         sid = wait_sid(mon, lab, c["SCR_ROLE"], timeout=15)
         check("tlist_click_logout",
               sid == c["SCR_ROLE"] and mon.peek(lab["stu_on"])[0] == 0,
@@ -1694,22 +1694,24 @@ def check_teacher_pwchange(disk, lab, c, by_name, check):
         type_chars(mon, lab, by_name, "abcd")
         tap(mon, lab, by_name["return"])
         sid = wait_sid(mon, lab, c["SCR_THOME"], timeout=30)
-        # Home: the title and the three items.
+        # Home: the title and the four items.
         title = peek_chars(mon, cell_addr(
             c, c["MENU_TITLE_ROW"], c["THOME_TITLE_COL"]), c["THOME_TITLE_LEN"])
         items = []
         for i, ln in enumerate(
-                (c["THOME_STUDENTS_LEN"], c["THOME_PW_LEN"], c["LOGOUT_LEN"])):
+                (c["THOME_STUDENTS_LEN"], c["THOME_PLAY_LEN"], c["THOME_PW_LEN"],
+                 c["LOGOUT_LEN"])):
             raw = peek_chars(mon, cell_addr(
                 c, c["WHO_ROW0"] + 2 * i, c["MENU_ITEM_COL"]), ln)
             items.append(bytes(b & 0x7F for b in raw).rstrip(b" \x00"))
         check("pwchange_home",
               sid == c["SCR_THOME"] and title == b"TEACHER"
-              and items == [b"Students", b"Change password", b"Log out"],
+              and items == [b"Students", b"Play lessons", b"Change password",
+                            b"Log out"],
               "id=%d %r %r" % (sid, title, items))
 
         # Change password opens in SET1 (enter the new one).
-        click(mon, c["WHO_ROW0"] + 2)
+        click(mon, c["WHO_ROW0"] + 4)
         wait_sid(mon, lab, c["SCR_PW"], timeout=30)
         set1 = peek_chars(mon, cell_addr(
             c, c["MENU_TITLE_ROW"], c["PW_SET_COL"]), c["PW_SET_LEN"])
@@ -1729,7 +1731,8 @@ def check_teacher_pwchange(disk, lab, c, by_name, check):
               sid == c["SCR_THOME"] and mon.peek(lab["pw_change"])[0] == 0
               and teacher_pw.check(blob, "abcd"),
               "id=%d change=%d" % (sid, mon.peek(lab["pw_change"])[0]))
-        # Cursor keys + Return this time: down to Change password.
+        # Cursor keys + Return this time: two downs to Change password.
+        tap(mon, lab, by_name["cud"])
         tap(mon, lab, by_name["cud"])
         tap(mon, lab, by_name["return"])
         sid = wait_sid(mon, lab, c["SCR_PW"], timeout=30)
@@ -1790,7 +1793,7 @@ def check_teacher_pwchange(disk, lab, c, by_name, check):
               == c["SCR_THOME"],
               "tlist=%d id=%d" % (sid, mon.peek(lab["screen_id"])[0]))
         # Log out, then log back in with the new password.
-        click(mon, c["WHO_ROW0"] + 4)
+        click(mon, c["WHO_ROW0"] + 6)
         wait_sid(mon, lab, c["SCR_ROLE"], timeout=15)
         click(mon, c["MENU_ITEM1_ROW"])
         wait_sid(mon, lab, c["SCR_PW"], timeout=30)
@@ -1800,7 +1803,7 @@ def check_teacher_pwchange(disk, lab, c, by_name, check):
               wait_sid(mon, lab, c["SCR_THOME"], timeout=30) == c["SCR_THOME"],
               "id=%d" % mon.peek(lab["screen_id"])[0])
         # The old password is now wrong.
-        click(mon, c["WHO_ROW0"] + 4)
+        click(mon, c["WHO_ROW0"] + 6)
         wait_sid(mon, lab, c["SCR_ROLE"], timeout=15)
         click(mon, c["MENU_ITEM1_ROW"])
         wait_sid(mon, lab, c["SCR_PW"], timeout=30)
@@ -1812,6 +1815,221 @@ def check_teacher_pwchange(disk, lab, c, by_name, check):
               mon.peek(lab["screen_id"])[0] == c["SCR_PW"]
               and wrong == b"WRONG PASSWORD",
               "id=%d %r" % (mon.peek(lab["screen_id"])[0], wrong))
+
+
+def check_teacher_play(disk, lab, c, by_name, check):
+    """The teacher plays any lesson with no gates. Play lessons opens the
+    map with every stop open in both zones, saves nothing (stu_on stays 0,
+    so the student files are untouched), and BACK returns to the teacher
+    home instead of the student menu. The normal teacher flow still works
+    after a play session."""
+    rdisk = os.path.join(ROOT, "build", "teacher-play.d64")
+    shutil.copyfile(disk, rdisk)
+    try:
+        pw_ok = teacher_pw.check(student.read_named(rdisk, "TEACHER.PW"), "abcd")
+    except (SystemExit, ValueError) as exc:
+        check("tplay_disk", False, str(exc))
+        return
+    check("tplay_disk", pw_ok, "TEACHER.PW is not abcd")
+    if not pw_ok:
+        return
+    z1 = gen_map.build(os.path.join(ROOT, "maps", "zone1.txt"))
+    z2 = gen_map.build(os.path.join(ROOT, "maps", "zone2.txt"))
+    start_i, start_node = node_named(z1, gen_map.START)
+    game_i, _game = node_named(z1, gen_map.GAME)
+    tun_i, _tun = node_named(z1, gen_map.TUNNEL)
+    gate1_i, _g1 = node_named(z1, gen_map.GATE)
+    z2_start_i, _z2s = node_named(z2, gen_map.START)
+    gate2_i, _g2 = node_named(z2, gen_map.GATE)
+    play_open = (1 << c["ZONE_MAPS"]) - 1
+    all_passed = c["PLAY_ALL_PASSED"]
+    def disk_state():
+        """Directory names, and every .TS file's bytes."""
+        image = open(rdisk, "rb").read()
+        ents = student.entries(image)
+        files = {e["name"]: student.read_chain(image, e["track"], e["sector"])
+                 for e in ents if e["name"].endswith(".TS")}
+        return sorted(e["name"] for e in ents), files
+
+    before = disk_state()
+    scored = [n for n in before[0] if n.endswith(".TS")]
+    mx = c["MENU_ITEM_COL"] * 8 + 4
+
+    def click(m, row):
+        y = row * 8 + 4
+        poke_mouse(m, lab, mx, y, 0)
+        poke_mouse(m, lab, mx, y, 1)
+        poke_mouse(m, lab, mx, y, 0)
+
+    def home_items(m):
+        out = []
+        for i, ln in enumerate(
+                (c["THOME_STUDENTS_LEN"], c["THOME_PLAY_LEN"],
+                 c["THOME_PW_LEN"], c["LOGOUT_LEN"])):
+            raw = peek_chars(m, cell_addr(
+                c, c["WHO_ROW0"] + 2 * i, c["MENU_ITEM_COL"]), ln)
+            out.append(bytes(b & 0x7F for b in raw).rstrip(b" \x00"))
+        return out
+
+    with Emulator(rdisk) as mon:
+        ready = wait_ready(mon, lab)
+        if ready is not True:
+            check("tplay_boot", False, str(ready))
+            return
+        # Log in as the teacher (abcd): lands on the home screen.
+        tap(mon, lab, by_name["return"])
+        click(mon, c["MENU_ITEM1_ROW"])
+        wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        type_chars(mon, lab, by_name, "abcd")
+        tap(mon, lab, by_name["return"])
+        sid = wait_sid(mon, lab, c["SCR_THOME"], timeout=30)
+        got = home_items(mon)
+        check("tplay_home",
+              sid == c["SCR_THOME"]
+              and got == [b"Students", b"Play lessons", b"Change password",
+                          b"Log out"]
+              and mon.peek(lab["menu_count"])[0] == c["THOME_ITEMS"],
+              "id=%d %r count=%d" % (
+                  sid, got, mon.peek(lab["menu_count"])[0]))
+
+        # Play lessons: the map opens with every stop open, nothing saved.
+        click(mon, c["WHO_ROW0"] + 2)
+        sid = wait_sid(mon, lab, c["SCR_MAP"], timeout=30)
+        settled = wait_settled_map(
+            mon, lab, c, 1, z1["name"], start_i, start_node)
+        passed = [mon.peek(lab["prog_passed"] + z)[0] for z in range(8)]
+        check("tplay_enter",
+              settled and sid == c["SCR_MAP"]
+              and mon.peek(lab["prog_zone"])[0] == 1
+              and mon.peek(lab["map_node"])[0] == start_i
+              and mon.peek(lab["teach_play"])[0] == 1
+              and mon.peek(lab["stu_on"])[0] == 0
+              and mon.peek(lab["prog_open"])[0] == play_open
+              and passed == [all_passed] * 8,
+              "set=%s id=%d zone=%d node=%s play=%d on=%d open=%d %r" % (
+                  settled, sid, mon.peek(lab["prog_zone"])[0],
+                  mon.peek(lab["map_node"])[0],
+                  mon.peek(lab["teach_play"])[0],
+                  mon.peek(lab["stu_on"])[0],
+                  mon.peek(lab["prog_open"])[0], passed))
+
+        # A game opens and closes in play mode, staying on its node.
+        here = walk_nodes(mon, lab, by_name, z1, start_i, game_i)
+        check("tplay_walk_game", here == game_i, "node=%s want=%d" % (
+            here, game_i))
+        if here == game_i:
+            tap(mon, lab, by_name["return"])
+            gid = wait_sid(mon, lab, c["SCR_GAME"], timeout=8)
+            tap(mon, lab, by_name["stop"])
+            back = wait_sid(mon, lab, c["SCR_MAP"], timeout=8)
+            check("tplay_game",
+                  gid == c["SCR_GAME"] and back == c["SCR_MAP"]
+                  and mon.peek(lab["map_node"])[0] == game_i,
+                  "enter=%s back=%s node=%d" % (
+                      gid, back, mon.peek(lab["map_node"])[0]))
+
+        # Zone 1's test opens although nothing before it is passed. The
+        # gate's minute test runs on the lesson screen (SCR_LESSON).
+        got = walk_nodes(mon, lab, by_name, z1, game_i, gate1_i)
+        gid = back = 0
+        if got == gate1_i:
+            tap(mon, lab, by_name["return"])
+            gid = wait_sid(mon, lab, c["SCR_LESSON"], timeout=8)
+            tap(mon, lab, by_name["stop"])
+            back = wait_sid(mon, lab, c["SCR_MAP"], timeout=8)
+        check("tplay_gate_open_z1",
+              got == gate1_i and gid == c["SCR_LESSON"]
+              and back == c["SCR_MAP"],
+              "node=%s want=%d enter=%s back=%s" % (
+                  got, gate1_i, gid, back))
+
+        # The gate no longer blocks: walk on to the tunnel.
+        got = walk_nodes(mon, lab, by_name, z1, gate1_i, tun_i)
+        check("tplay_gate_z1", got == tun_i,
+              "node=%s want=%d" % (got, tun_i))
+
+        # The tunnel lists both open zones; zone 2 then loads.
+        if got == tun_i:
+            tap(mon, lab, by_name["return"])
+            zone2_item = peek_chars(
+                mon, cell_addr(c, c["MENU_ITEM1_ROW"], c["MENU_ITEM_COL"]),
+                c["ZONE2_NAME_LEN"])
+            check("tplay_tunnel_both",
+                  zone2_item == z2["name"].encode()
+                  and mon.peek(lab["prog_open"])[0] == play_open,
+                  "%r open=%d" % (
+                      zone2_item, mon.peek(lab["prog_open"])[0]))
+            tap(mon, lab, by_name["cud"])
+            tap(mon, lab, by_name["return"])
+            sid = wait_sid(mon, lab, c["SCR_MAP"], timeout=30)
+            check("tplay_tunnel_z2",
+                  sid == c["SCR_MAP"] and mon.peek(lab["prog_zone"])[0] == 2
+                  and mon.peek(lab["map_node"])[0] == z2_start_i,
+                  "id=%d zone=%d node=%s" % (
+                      sid, mon.peek(lab["prog_zone"])[0],
+                      mon.peek(lab["map_node"])[0]))
+            # Zone 2's test opens too.
+            got = walk_nodes(mon, lab, by_name, z2, z2_start_i, gate2_i)
+            gid = back = 0
+            if got == gate2_i:
+                tap(mon, lab, by_name["return"])
+                gid = wait_sid(mon, lab, c["SCR_LESSON"], timeout=8)
+                tap(mon, lab, by_name["stop"])
+                back = wait_sid(mon, lab, c["SCR_MAP"], timeout=8)
+            check("tplay_gate_open_z2",
+                  got == gate2_i and gid == c["SCR_LESSON"]
+                  and back == c["SCR_MAP"],
+                  "node=%s want=%d enter=%s back=%s" % (
+                      got, gate2_i, gid, back))
+
+        # BACK from the map returns to the home screen, not the student menu.
+        tap(mon, lab, by_name["B"])
+        sid = wait_sid(mon, lab, c["SCR_THOME"], timeout=20)
+        check("tplay_back",
+              sid == c["SCR_THOME"] and mon.peek(lab["teach_play"])[0] == 0,
+              "id=%d play=%d" % (sid, mon.peek(lab["teach_play"])[0]))
+
+        # The roster still loads after playing. Open the first student's
+        # review: stu_load sets stu_on and fills the stars. Then Back,
+        # Back, Play lessons again: stu_on is 0 and no star or name of
+        # that student is left in RAM, so nothing can save over the file.
+        click(mon, c["WHO_ROW0"])
+        tid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
+        click(mon, c["WHO_ROW0"])
+        rid = wait_sid(mon, lab, c["SCR_REVIEW"], timeout=30)
+        rv_on = mon.peek(lab["stu_on"])[0]
+        rv_stars = sum(mon.peek(lab["prog_stars"], 64))
+        tap(mon, lab, by_name["B"], shift=1)
+        wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
+        tap(mon, lab, by_name["B"], shift=1)
+        wait_sid(mon, lab, c["SCR_THOME"], timeout=15)
+        click(mon, c["WHO_ROW0"] + 2)
+        sid = wait_sid(mon, lab, c["SCR_MAP"], timeout=30)
+        stars = sum(mon.peek(lab["prog_stars"], 64))
+        check("tplay_after_review",
+              tid == c["SCR_TLIST"] and rid == c["SCR_REVIEW"]
+              and rv_on == 1 and rv_stars > 0
+              and sid == c["SCR_MAP"] and mon.peek(lab["stu_on"])[0] == 0
+              and mon.peek(lab["name_len"])[0] == 0 and stars == 0
+              and mon.peek(lab["teach_play"])[0] == 1,
+              "tlist=%d review=%d rv_on=%d rv_stars=%d id=%d on=%d "
+              "name=%d stars=%d play=%d" % (
+                  tid, rid, rv_on, rv_stars, sid,
+                  mon.peek(lab["stu_on"])[0], mon.peek(lab["name_len"])[0],
+                  stars, mon.peek(lab["teach_play"])[0]))
+
+        # Q from that play session quits to the title, teach_play cleared.
+        tap(mon, lab, by_name["Q"])
+        sid = wait_sid(mon, lab, c["SCR_TITLE"], timeout=20)
+        check("tplay_quit",
+              sid == c["SCR_TITLE"] and mon.peek(lab["teach_play"])[0] == 0,
+              "id=%d play=%d" % (sid, mon.peek(lab["teach_play"])[0]))
+
+    after = disk_state()
+    check("tplay_nosave",
+          before[0] == after[0] and before[1] == after[1] and bool(scored),
+          "%r -> %r, same bytes=%s" % (
+              before[0], after[0], before[1] == after[1]))
 
 
 def check_roster_paging(disk, lab, c, by_name, check):
@@ -2047,8 +2265,8 @@ def check_roster_paging(disk, lab, c, by_name, check):
         sid = wait_sid(mon, lab, c["SCR_THOME"], timeout=15)
         check("tpage_back",
               on_tlist and back == b"Back" and sid == c["SCR_THOME"],
-              "tlist=%d %r id=%d" % (on_tlist, back, sid))
-        click(mon, 2)
+               "tlist=%d %r id=%d" % (on_tlist, back, sid))
+        click(mon, 3)
         sid = wait_sid(mon, lab, c["SCR_ROLE"], timeout=15)
         check("tpage_logout",
               sid == c["SCR_ROLE"] and mon.peek(lab["stu_on"])[0] == 0,
@@ -2758,16 +2976,17 @@ def main():
         tap(mon, lab, by_name["stop"])
         tap(mon, lab, by_name["return"])
 
-        # The tunnel is one neighbour of the start, lesson 1 another.
-        # Both cursor directions have to move the traveller.
-        key, shift = edge_key(z1, z1["start"], _tun_i)
+        # Lesson 1 is the start's only neighbour (the tunnel sits past
+        # the castle). Both cursor directions have to move the traveller:
+        # out to lesson 1 and back to the start.
+        key, shift = edge_key(z1, z1["start"], lesson_i)
         tap(mon, lab, by_name[key], shift=shift)
-        got = wait_node(mon, lab, _tun_i)
-        check("walk_left", got == _tun_i, "node=%s" % got)
-        key, shift = edge_key(z1, _tun_i, z1["start"])
+        got = wait_node(mon, lab, lesson_i)
+        check("walk_right", got == lesson_i, "node=%s" % got)
+        key, shift = edge_key(z1, lesson_i, z1["start"])
         tap(mon, lab, by_name[key], shift=shift)
         got = wait_node(mon, lab, z1["start"])
-        check("walk_right", got == z1["start"], "node=%s" % got)
+        check("walk_left", got == z1["start"], "node=%s" % got)
         key, shift = edge_key(z1, z1["start"], lesson_i)
         tap(mon, lab, by_name[key], shift=shift)
         got = wait_node(mon, lab, lesson_i)
@@ -3106,30 +3325,26 @@ def main():
               "passed=%d ink=%d bar=%r" % (
                   mon.peek(lab["prog_passed"])[0], passed_ink, passed_bar))
 
+        # The tunnel sits past the castle. Before the castle is passed a
+        # click on it does not bring the traveller there.
+        here_was = mon.peek(lab["map_node"])[0]
         tx = tunnel["col"] * 8 + 4
         ty = tunnel["row"] * 8 + 4
         poke_mouse(mon, lab, tx, ty, 1)
         poke_mouse(mon, lab, tx, ty, 0)
-        got = wait_node(mon, lab, _tun_i)
-        check("click_tunnel", got == _tun_i, "node=%s" % got)
-        tap(mon, lab, by_name["return"])
-        meadow = peek_chars(
-            mon, cell_addr(c, c["MENU_ITEM0_ROW"], c["MENU_ITEM_COL"]),
-            c["ZONE1_NAME_LEN"])
-        other = peek_chars(
-            mon, cell_addr(c, c["MENU_ITEM1_ROW"], c["MENU_ITEM_COL"]),
-            c["ZONE2_NAME_LEN"])
-        check("tunnel_one",
-              mon.peek(lab["screen_id"])[0] == c["SCR_TUNNEL"]
-              and meadow == b"HOME MEADOW" and other != b"TOP RIDGE",
-              "id=%d %r %r" % (mon.peek(lab["screen_id"])[0], meadow, other))
-        tun_hint = peek_chars(mon, cell_addr(
-            c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
-        check("tunnel_b_hint", tun_hint == b"SHIFT+B = BACK", repr(tun_hint))
-        tap(mon, lab, by_name["B"])
-        check("tunnel_b",
-              mon.peek(lab["screen_id"])[0] == c["SCR_MAP"],
-              "id=%d" % mon.peek(lab["screen_id"])[0])
+        got = wait_node(mon, lab, _tun_i, timeout=4)
+        check("tunnel_locked",
+              got != _tun_i and mon.peek(lab["screen_id"])[0] == c["SCR_MAP"],
+              "node=%s was=%d" % (got, here_was))
+        # Let any partial walk toward the castle finish, then put the
+        # traveller back where it was for the rest of the road checks.
+        deadline = time.time() + 10
+        while mon.peek(lab["walk_on"])[0] and time.time() < deadline:
+            time.sleep(0.05)
+        mon.poke_many([
+            (lab["map_node"], here_was),
+            (lab["prog_node"], here_was),
+        ])
 
         # Lesson 1 is already passed. The walk passes the rest in
         # road order and stops on the gate, which this poke then takes.
@@ -3200,6 +3415,30 @@ def main():
               "zone=%d bg=%d %r node=%d" % (
                   mon.peek(lab["prog_zone"])[0], vic_color(mon, 0xD021),
                   meadow, mon.peek(lab["map_node"])[0]))
+
+        # Zone 1 is passed now, so its tunnel past the castle is open:
+        # walk the whole road to it and it offers both zones.
+        got = walk_nodes(mon, lab, by_name, z1, z1["start"], _tun_i)
+        check("click_tunnel", got == _tun_i, "node=%s want=%d" % (
+            got, _tun_i))
+        tap(mon, lab, by_name["return"])
+        meadow = peek_chars(
+            mon, cell_addr(c, c["MENU_ITEM0_ROW"], c["MENU_ITEM_COL"]),
+            c["ZONE1_NAME_LEN"])
+        other = peek_chars(
+            mon, cell_addr(c, c["MENU_ITEM1_ROW"], c["MENU_ITEM_COL"]),
+            c["ZONE2_NAME_LEN"])
+        check("tunnel_one",
+              mon.peek(lab["screen_id"])[0] == c["SCR_TUNNEL"]
+              and meadow == b"HOME MEADOW" and other == b"TOP RIDGE",
+              "id=%d %r %r" % (mon.peek(lab["screen_id"])[0], meadow, other))
+        tun_hint = peek_chars(mon, cell_addr(
+            c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
+        check("tunnel_b_hint", tun_hint == b"SHIFT+B = BACK", repr(tun_hint))
+        tap(mon, lab, by_name["B"])
+        check("tunnel_b",
+              mon.peek(lab["screen_id"])[0] == c["SCR_MAP"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
         check_report(mon, lab, c, by_name, check)
 
     check_report_file(check)
@@ -3218,6 +3457,9 @@ def main():
     if not fails:
         time.sleep(0.5)
         check_teacher_pwchange(disk, lab, c, by_name, check)
+    if not fails:
+        time.sleep(0.5)
+        check_teacher_play(disk, lab, c, by_name, check)
     return 1 if fails else 0
 
 
