@@ -160,6 +160,10 @@ SCR_PW          = 13
 SCR_TLIST       = 14
 SCR_REVIEW      = 15
 SCR_THOME       = 16
+SCR_RZONE       = 17
+SCR_RSTOP       = 18
+SCR_RACT        = 19
+SCR_RCONF       = 20
 
 ; 1351 in control port 1. Bits 7-6 of $DC00 select the SID pot mux:
 ; 01 is port 1, 10 is port 2. $7F keeps bits 5-0 high (no extra row)
@@ -408,6 +412,9 @@ ZONE2_NAME_LEN  = 9
 PROG_FILE_VER   = 1
 PROG_PASSED_OFF = 5
 PROG_STARS_OFF  = 13
+; Stops per zone: prog_passed and the score tables are indexed by a flat
+; k = zone * STOPS_PER_ZONE + stop.
+STOPS_PER_ZONE  = 8
 ; Teacher play: every stop in the zone is open. 8 is past the last
 ; pass index, so a stop never matches prog_passed and the frontier
 ; never advances. prog_open opens every zone that has a map file.
@@ -578,6 +585,54 @@ REV_PRINT_ROW   = 20
 REV_BACK_ROW    = 21
 REV_PRINT_LEN   = 12
 REV_ZONE_STEP   = 8
+; A student who has passed a stop gets a third review item on the Print
+; row, to the right of it.
+REV_RESET_COL   = 22
+RV_RESET_LEN    = 12        ; "Reset scores"
+RV_DONE_LEN     = 4         ; "DONE"
+; Teacher reset screens: clear scores or reset from here, off the review.
+RZONE_TITLE_LEN = 12        ; "RESET SCORES"
+RACT_HINT_ROW   = 12
+RACT_HINT_CLEAR_LEN = 26    ; "STARS AND BEST SCORES ONLY"
+RACT_HINT_RESET_LEN = 21    ; "THIS AND ALL AFTER IT"
+RCONF_TITLE_LEN = 13        ; "ARE YOU SURE?"
+RCONF_TITLE_COL = 13        ; (40 - 13) / 2
+RCONF_INFO_ROW  = 2
+RCONF_DESC_COL  = 8
+RCONF_CLEAR_LEN = 6         ; "CLEAR "
+RCONF_RESET_LEN = 11        ; "RESET FROM "
+RCONF_LESSON_LEN = 6        ; "LESSON"
+RCONF_GAME_LEN  = 4         ; "GAME"
+RCONF_TEST_LEN  = 4         ; "TEST"
+RS_LAB_W        = 8         ; a stop label is at most "LESSON 9"
+RS_LABS_N       = 8
+RS_LAB_STR_LEN  = 7         ; "LESSON " seed for a lesson label
+RS_GAME_STR_LEN = 4         ; "GAME"
+RS_TEST_STR_LEN = 4         ; "TEST"
+; SCR_RACT: action screen for the picked stop.
+RACT_STOP_ROW   = 3
+RACT_STOP_COL   = 8
+RACT_ROW_CLEAR  = 7
+RACT_ROW_RESET  = 8
+RACT_ROW_BACK   = 9
+RACT_CLEAR_LEN  = 12        ; "Clear scores"
+RACT_RESET_LEN  = 15        ; "Reset from here"
+RACT_BACK_LEN   = 4         ; "Back"
+RACT_HINT_COL   = 8
+; SCR_RCONF: the confirm screen.
+RCONF_TITLE_ROW = 1
+RCONF_DESC1_ROW = 3
+RCONF_WORD_COL  = 32
+RCONF_DESC2_ROW = 4
+RCONF_ROW_NO    = 10
+RCONF_ROW_YES   = 11
+RCONF_BTN_COL   = 14
+RCONF_NO_LEN    = 2         ; "No"
+RCONF_YES_LEN   = 3         ; "Yes"
+RCONF_CL1_LEN   = 22        ; "This stop's score goes"
+RCONF_CL2_LEN   = 25        ; "to zero. It stays passed."
+RCONF_RL1_LEN   = 24        ; "This stop and every stop"
+RCONF_RL2_LEN   = 30        ; "after it are no longer passed."
 ; An empty teacher list says so under the Log out row.
 TLIST_EMPTY_ROW = WHO_ROW0 + 4
 TLIST_EMPTY_COL = 12

@@ -33,6 +33,16 @@ rv_any:         .res 1               ; 1 once a zone has been drawn
 rv_j:           .res 1               ; star counter
 tp_pos:         .res 1               ; label chars printed, while padding
 tp_total:       .res 1               ; stops printed, for the PASSED line
+rs_z:           .res 1               ; reset: zone index, 0-based
+rs_i:           .res 1               ; reset: stop index in the zone
+rs_act:         .res 1               ; 0 clear scores, 1 reset from here
+rs_n:           .res 1               ; reset: number of selectable items
+rs_k:           .res 1               ; scratch: flat stop index / open mask
+rs_done:        .res 1               ; review msg: 0 none, 1 DONE, 2 disk err
+rs_zl:          .res 1               ; scratch: reset_from zone loop index
+rs_lb_n:        .res 1               ; scratch: label copy count
+rs_labs:        .res RS_LABS_N * RS_LAB_W
+rs_lablen:      .res RS_LABS_N
 
 .segment "TCODE"
 
@@ -43,6 +53,7 @@ teach_start:
         lda #0
         sta pw_change
         sta teach_play
+        sta rs_done
         jsr pw_read
         bcc @enter
         cmp #DOS_MISSING
@@ -302,6 +313,21 @@ show_review:
         jsr rv_text_at_top
 @items: jsr rv_items
         jsr draw_back_hint
+        lda rs_done
+        beq @shown
+        cmp #1
+        bne @rdisk
+        lda #0
+        sta rs_done
+        lda #<rv_done
+        ldx #>rv_done
+        ldy #RV_DONE_LEN
+        jsr pw_msg_ok
+@shown: jsr screen_on
+        jmp flush_queue
+@rdisk: lda #0
+        sta rs_done
+        jsr disk_msg
         jsr screen_on
         jmp flush_queue
 
@@ -608,11 +634,22 @@ rv_text_at_top:
         sta draw_rev
         jmp draw_text
 
-; rv_items: Print report and Back under the table, screen id set
+; stu_has_pass: A = 0 if the student has passed no stop, the count otherwise.
+stu_has_pass:
+        ldx #0
+@shp:   lda prog_passed,x
+        beq @shp_n
+        rts
+@shp_n: inx
+        cpx #ZONE_MAX
+        bcc @shp
+        lda #0
+        rts
+
+; rv_items: Print report (and, for a student who has passed a stop, Reset
+; scores on the same row) and Back under the table. The screen id is set
 ; before draw_items so a hover lands on this screen.
 rv_items:
-        lda #2
-        sta menu_count
         lda #0
         sta menu_sel
         lda #<rv_print
@@ -625,26 +662,53 @@ rv_items:
         sta menu_row
         lda #MENU_ITEM_COL
         sta menu_col
-        lda #<ui_back
+        lda #1
+        sta menu_count
+        jsr stu_has_pass
+        beq @noreset
+        lda #<rv_reset
         sta menu_lo + 1
-        lda #>ui_back
+        lda #>rv_reset
         sta menu_hi + 1
-        lda #SET_BACK_LEN
+        lda #RV_RESET_LEN
         sta menu_len + 1
-        lda #REV_BACK_ROW
+        lda #REV_PRINT_ROW
         sta menu_row + 1
-        lda #MENU_ITEM_COL
+        lda #REV_RESET_COL
         sta menu_col + 1
+        lda #2
+        sta menu_count
+@noreset:
+        ldx menu_count
+        lda #<ui_back
+        sta menu_lo,x
+        lda #>ui_back
+        sta menu_hi,x
+        lda #SET_BACK_LEN
+        sta menu_len,x
+        lda #REV_BACK_ROW
+        sta menu_row,x
+        lda #MENU_ITEM_COL
+        sta menu_col,x
+        inc menu_count
         lda #SCR_REVIEW
         sta screen_id
         jmp draw_items
 
-; review_pick: item 0 is Print report, item 1 Back.
+; review_pick: item 0 is Print report; with a passed stop item 1 is Reset
+; scores and item 2 is Back, otherwise item 1 is Back.
 review_pick:
         lda menu_sel
         beq @print
+        cmp #1
+        bne @back
+        lda menu_count
+        cmp #3
+        beq @reset
         jmp show_tlist
+@reset: jmp show_rzone
 @print: jmp teach_print
+@back:  jmp show_tlist
 
 ; teach_print: the review's Print report. Open the printer, send the
 ; page, close it, and say PRINTED or NO PRINTER. The shape of
@@ -1515,6 +1579,690 @@ pw_submit:
         jmp pw_msg
 @stay:  rts
 
+; The two reset actions. They change RAM only; the caller runs jsr stu_save
+; after a Yes on the confirm screen and shows DONE (or the disk error).
+
+; reset_clear: the stop's stars, best WPM and best accuracy go to 0. It
+; stays passed and the road stays open. k = rs_z * STOPS_PER_ZONE + rs_i.
+reset_clear:
+        lda rs_z
+        asl
+        asl
+        asl
+        clc
+        adc rs_i
+        tax
+        lda #0
+        sta prog_stars,x
+        sta best_wpm,x
+        sta best_acc,x
+        rts
+
+; reset_from: the stop and every stop after it are no longer passed, their
+; scores go to 0, every later zone closes, and the student is moved back to
+; the start of zone rs_z + 1 if they are in this or a later zone.
+reset_from:
+        lda rs_i
+        ldx rs_z
+        sta prog_passed,x
+        ; this zone: clear stops rs_i .. the last
+        lda rs_z
+        asl
+        asl
+        asl
+        clc
+        adc rs_i
+        tax
+        lda rs_z
+        clc
+        adc #1
+        asl
+        asl
+        asl
+        sta rs_k                 ; end k = (rs_z + 1) * STOPS_PER_ZONE
+@zc:    lda #0
+        sta prog_stars,x
+        sta best_wpm,x
+        sta best_acc,x
+        inx
+        cpx rs_k
+        bcc @zc
+        ; every later zone: close it, zero its pass count, clear all its scores
+        lda rs_z
+        clc
+        adc #1
+        sta rs_zl
+@lz:    lda rs_zl
+        cmp #ZONE_MAX
+        bcs @pos
+        tax
+        lda bit_tab,x
+        eor #$FF
+        sta rs_k
+        lda prog_open
+        and rs_k
+        sta prog_open
+        lda #0
+        sta prog_passed,x
+        txa
+        asl
+        asl
+        asl                     ; x = zone * STOPS_PER_ZONE
+        tax
+        lda #STOPS_PER_ZONE
+        sta rv_j
+@lzc:   lda #0
+        sta prog_stars,x
+        sta best_wpm,x
+        sta best_acc,x
+        inx
+        dec rv_j
+        bne @lzc
+        inc rs_zl
+        jmp @lz
+@pos:   ; student is in this zone or a later one: back to this zone's start
+        lda prog_zone
+        sec
+        sbc #1
+        cmp rs_z
+        bcc @out
+        lda rs_z
+        clc
+        adc #1
+        sta prog_zone
+        lda #NODE_NONE
+        sta prog_node
+@out:   rts
+
+; Stop labels for the reset lists. A stop's label ("LESSON 3", "GAME" or
+; "TEST") is built into rs_labs + i * RS_LAB_W so the menu widget can point
+; at it.
+
+; rs_lab_ptr: X = a stop index. cptr points at rs_labs + X * RS_LAB_W.
+rs_lab_ptr:
+        txa
+        asl
+        asl
+        asl
+        sta tmp
+        lda #<rs_labs
+        clc
+        adc tmp
+        sta cptr
+        lda #>rs_labs
+        adc #0
+        sta cptr + 1
+        rts
+
+; rs_copy: copy A bytes from (ptr),y to (cptr),y, y running 0 to A.
+rs_copy:
+        sta rs_lb_n
+        ldy #0
+@rc:    lda rs_lb_n
+        beq @rce
+        lda (ptr),y
+        sta (cptr),y
+        iny
+        dec rs_lb_n
+        jmp @rc
+@rce:   rts
+
+; rs_build_one: A = stop i of zone rs_z. Fill rs_labs + i*W with the stop's
+; label; the label length comes back in A, X stays i.
+rs_build_one:
+        tax
+        jsr rs_lab_ptr
+        lda rs_z
+        bne @z2
+        lda stop_kind_z1,x
+        sta rv_kind
+        lda stop_num_z1,x
+        sta rv_num
+        lda rv_kind
+        jmp @branch
+@z2:    lda stop_kind_z2,x
+        sta rv_kind
+        lda stop_num_z2,x
+        sta rv_num
+        lda rv_kind
+@branch: cmp #NT_LESSON
+        beq @lesson
+        cmp #NT_GAME
+        beq @game
+        lda #<rs_test_str
+        sta ptr
+        lda #>rs_test_str
+        sta ptr + 1
+        lda #RS_TEST_STR_LEN
+        jsr rs_copy
+        lda #RS_TEST_STR_LEN
+        rts
+@lesson: lda #<rs_lesson_str
+        sta ptr
+        lda #>rs_lesson_str
+        sta ptr + 1
+        lda #RS_LAB_STR_LEN
+        jsr rs_copy
+        ldy #RS_LAB_STR_LEN
+        lda rv_num
+        clc
+        adc #$30
+        sta (cptr),y
+        lda #RS_LAB_W
+        rts
+@game:   lda #<rs_game_str
+        sta ptr
+        lda #>rs_game_str
+        sta ptr + 1
+        lda #RS_GAME_STR_LEN
+        jsr rs_copy
+        lda #RS_GAME_STR_LEN
+        rts
+
+; show_rzone: "RESET SCORES" and the student's name, then a row per zone
+; that has a passed stop, then Back. Picking a zone sets rs_z.
+show_rzone:
+        jsr screen_off
+        jsr face_main
+        jsr clear_display
+        lda #<rzone_title
+        sta ptr
+        lda #>rzone_title
+        sta ptr + 1
+        lda #REV_TITLE_ROW
+        sta draw_row
+        lda #REV_TITLE_COL
+        sta draw_col
+        lda #RZONE_TITLE_LEN
+        sta draw_len
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda #<stu_name
+        sta ptr
+        lda #>stu_name
+        sta ptr + 1
+        lda #REV_TITLE_ROW
+        sta draw_row
+        lda #REV_NAME_COL
+        sta draw_col
+        lda name_len
+        sta draw_len
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda #0
+        sta menu_count
+        sta menu_sel
+        sta rs_n
+@z:     lda rs_n
+        cmp #ZONE_MAPS
+        bcs @items
+        ldx rs_n
+        lda prog_passed,x
+        beq @nz
+        lda menu_count
+        tax
+        lda rs_n
+        beq @z1
+        lda #<zone_nm2
+        sta menu_lo,x
+        lda #>zone_nm2
+        sta menu_hi,x
+        lda #ZONE2_NAME_LEN
+        bne @zl
+@z1:    lda #<zone_nm1
+        sta menu_lo,x
+        lda #>zone_nm1
+        sta menu_hi,x
+        lda #ZONE1_NAME_LEN
+@zl:    sta menu_len,x
+        lda #MENU_ITEM_COL
+        sta menu_col,x
+        txa
+        asl
+        clc
+        adc #WHO_ROW0
+        sta menu_row,x
+        inc menu_count
+@nz:    inc rs_n
+        jmp @z
+@items: lda menu_count
+        sta rs_n
+        ldx menu_count
+        lda #<ui_back
+        sta menu_lo,x
+        lda #>ui_back
+        sta menu_hi,x
+        lda #SET_BACK_LEN
+        sta menu_len,x
+        lda #MENU_ITEM_COL
+        sta menu_col,x
+        txa
+        asl
+        clc
+        adc #WHO_ROW0
+        sta menu_row,x
+        inc menu_count
+        lda #SCR_RZONE
+        sta screen_id
+        jsr draw_items
+        jsr draw_back_hint
+        jsr screen_on
+        jmp flush_queue
+
+; rzone_pick: a zone row sets rs_z; the last row is Back.
+rzone_pick:
+        lda menu_sel
+        cmp rs_n
+        bcs @back
+        sta rs_z
+        jmp show_rstop
+@back:  jmp show_review
+
+; show_rstop: the zone name, then a row per passed stop of rs_z in road
+; order, then Back. Picking a stop sets rs_i.
+show_rstop:
+        jsr screen_off
+        jsr face_main
+        jsr clear_display
+        lda rs_z
+        bne @z2t
+        lda #<zone_nm1
+        sta ptr
+        lda #>zone_nm1
+        sta ptr + 1
+        lda #ZONE1_NAME_LEN
+        bne @tput
+@z2t:   lda #<zone_nm2
+        sta ptr
+        lda #>zone_nm2
+        sta ptr + 1
+        lda #ZONE2_NAME_LEN
+@tput:  sta draw_len
+        lda #REV_TITLE_ROW
+        sta draw_row
+        lda #REV_TITLE_COL
+        sta draw_col
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        ldx rs_z
+        lda prog_passed,x
+        sta rs_n
+        lda #0
+        sta menu_count
+        sta menu_sel
+@lb:    lda menu_count
+        cmp rs_n
+        bcs @items
+        jsr rs_build_one
+        ldx menu_count
+        sta rs_lablen,x
+        txa
+        asl
+        asl
+        asl
+        sta tmp
+        lda #<rs_labs
+        clc
+        adc tmp
+        sta menu_lo,x
+        lda #>rs_labs
+        adc #0
+        sta menu_hi,x
+        lda rs_lablen,x
+        sta menu_len,x
+        lda #MENU_ITEM_COL
+        sta menu_col,x
+        txa
+        asl
+        clc
+        adc #WHO_ROW0
+        sta menu_row,x
+        inc menu_count
+        jmp @lb
+@items: ldx menu_count
+        lda #<ui_back
+        sta menu_lo,x
+        lda #>ui_back
+        sta menu_hi,x
+        lda #SET_BACK_LEN
+        sta menu_len,x
+        lda #MENU_ITEM_COL
+        sta menu_col,x
+        txa
+        asl
+        clc
+        adc #WHO_ROW0
+        sta menu_row,x
+        inc menu_count
+        lda #SCR_RSTOP
+        sta screen_id
+        jsr draw_items
+        jsr draw_back_hint
+        jsr screen_on
+        jmp flush_queue
+
+; rstop_pick: a stop row sets rs_i; the last row is Back.
+rstop_pick:
+        lda menu_sel
+        cmp rs_n
+        bcs @back
+        sta rs_i
+        jmp show_ract
+@back:  jmp show_rzone
+
+; show_ract: "RESET SCORES" and the student's name up top, the picked stop's
+; label below, then the two actions and Back.
+show_ract:
+        jsr screen_off
+        jsr face_main
+        jsr clear_display
+        lda #<rzone_title
+        sta ptr
+        lda #>rzone_title
+        sta ptr + 1
+        lda #REV_TITLE_ROW
+        sta draw_row
+        lda #REV_TITLE_COL
+        sta draw_col
+        lda #RZONE_TITLE_LEN
+        sta draw_len
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda #<stu_name
+        sta ptr
+        lda #>stu_name
+        sta ptr + 1
+        lda #REV_TITLE_ROW
+        sta draw_row
+        lda #REV_NAME_COL
+        sta draw_col
+        lda name_len
+        sta draw_len
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda rs_i
+        jsr rs_build_one
+        sta rs_lb_n
+        ldx rs_i
+        txa
+        asl
+        asl
+        asl
+        sta tmp
+        lda #<rs_labs
+        clc
+        adc tmp
+        sta ptr
+        lda #>rs_labs
+        adc #0
+        sta ptr + 1
+        lda rs_lb_n
+        sta draw_len
+        lda #RACT_STOP_ROW
+        sta draw_row
+        lda #RACT_STOP_COL
+        sta draw_col
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda #0
+        sta menu_count
+        sta menu_sel
+        lda #<ract_clear
+        sta menu_lo
+        lda #>ract_clear
+        sta menu_hi
+        lda #RACT_CLEAR_LEN
+        sta menu_len
+        lda #MENU_ITEM_COL
+        sta menu_col
+        lda #RACT_ROW_CLEAR
+        sta menu_row
+        lda #<ract_reset
+        sta menu_lo + 1
+        lda #>ract_reset
+        sta menu_hi + 1
+        lda #RACT_RESET_LEN
+        sta menu_len + 1
+        lda #MENU_ITEM_COL
+        sta menu_col + 1
+        lda #RACT_ROW_RESET
+        sta menu_row + 1
+        lda #<ui_back
+        sta menu_lo + 2
+        lda #>ui_back
+        sta menu_hi + 2
+        lda #RACT_BACK_LEN
+        sta menu_len + 2
+        lda #MENU_ITEM_COL
+        sta menu_col + 2
+        lda #RACT_ROW_BACK
+        sta menu_row + 2
+        lda #3
+        sta menu_count
+        lda #SCR_RACT
+        sta screen_id
+        jsr draw_items
+        jsr ract_hint
+        jsr screen_on
+        jmp flush_queue
+
+; ract_pick: the two action rows set rs_act (0 Clear, 1 Reset); the last is
+; Back.
+ract_pick:
+        lda menu_sel
+        cmp #2
+        bcs @back
+        sta rs_act
+        jmp show_rconf
+@back:  jmp show_rstop
+
+; ract_hint: the Clear line when the Clear action is highlighted, else the
+; Reset line.
+ract_hint:
+        lda menu_sel
+        cmp #1
+        bcc @clear
+        lda #<ract_hint_reset
+        sta ptr
+        lda #>ract_hint_reset
+        sta ptr + 1
+        lda #RACT_HINT_RESET_LEN
+        bne @put
+@clear: lda #<ract_hint_clear
+        sta ptr
+        lda #>ract_hint_clear
+        sta ptr + 1
+        lda #RACT_HINT_CLEAR_LEN
+@put:   sta draw_len
+        lda #RACT_HINT_ROW
+        sta draw_row
+        lda #RACT_HINT_COL
+        sta draw_col
+        lda #COL_HINT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        rts
+
+; show_rconf: the action name, the picked stop's label, the description,
+; then No and Yes.
+show_rconf:
+        jsr screen_off
+        jsr face_main
+        jsr clear_display
+        lda rs_act
+        beq @clear_t
+        lda #<ract_reset
+        sta ptr
+        lda #>ract_reset
+        sta ptr + 1
+        lda #RACT_RESET_LEN
+        bne @tput
+@clear_t:
+        lda #<ract_clear
+        sta ptr
+        lda #>ract_clear
+        sta ptr + 1
+        lda #RACT_CLEAR_LEN
+@tput:  sta draw_len
+        lda #RCONF_TITLE_ROW
+        sta draw_row
+        lda #RCONF_TITLE_COL
+        sta draw_col
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda rs_i
+        jsr rs_build_one
+        sta rs_lb_n
+        ldx rs_i
+        txa
+        asl
+        asl
+        asl
+        sta tmp
+        lda #<rs_labs
+        clc
+        adc tmp
+        sta ptr
+        lda #>rs_labs
+        adc #0
+        sta ptr + 1
+        lda rs_lb_n
+        sta draw_len
+        lda #RCONF_DESC1_ROW
+        sta draw_row
+        lda #RCONF_WORD_COL
+        sta draw_col
+        lda #COL_TITLE
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        jsr rconf_desc
+        lda #0
+        sta menu_count
+        sta menu_sel
+        lda #<rconf_no
+        sta menu_lo
+        lda #>rconf_no
+        sta menu_hi
+        lda #RCONF_NO_LEN
+        sta menu_len
+        lda #RCONF_BTN_COL
+        sta menu_col
+        lda #RCONF_ROW_NO
+        sta menu_row
+        lda #<rconf_yes_s
+        sta menu_lo + 1
+        lda #>rconf_yes_s
+        sta menu_hi + 1
+        lda #RCONF_YES_LEN
+        sta menu_len + 1
+        lda #RCONF_BTN_COL
+        sta menu_col + 1
+        lda #RCONF_ROW_YES
+        sta menu_row + 1
+        lda #2
+        sta menu_count
+        lda #SCR_RCONF
+        sta screen_id
+        jsr draw_items
+        jsr screen_on
+        jmp flush_queue
+
+; rconf_desc: the two description lines for the picked action.
+rconf_desc:
+        lda #RCONF_DESC_COL
+        sta draw_col
+        lda #COL_TEXT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        lda rs_act
+        bne @reset
+        lda #<rconf_cl1
+        sta ptr
+        lda #>rconf_cl1
+        sta ptr + 1
+        lda #RCONF_CL1_LEN
+        sta draw_len
+        lda #RCONF_DESC1_ROW
+        sta draw_row
+        jsr draw_text
+        lda #<rconf_cl2
+        sta ptr
+        lda #>rconf_cl2
+        sta ptr + 1
+        lda #RCONF_CL2_LEN
+        bne @d2
+@reset: lda #<rconf_rl1
+        sta ptr
+        lda #>rconf_rl1
+        sta ptr + 1
+        lda #RCONF_RL1_LEN
+        sta draw_len
+        lda #RCONF_DESC1_ROW
+        sta draw_row
+        jsr draw_text
+        lda #<rconf_rl2
+        sta ptr
+        lda #>rconf_rl2
+        sta ptr + 1
+        lda #RCONF_RL2_LEN
+@d2:    sta draw_len
+        lda #RCONF_DESC2_ROW
+        sta draw_row
+        jsr draw_text
+        rts
+
+; rconf_pick: No is Back to the action screen; Yes runs the action and
+; returns to the review, which shows DONE (or the disk error).
+rconf_pick:
+        lda menu_sel
+        beq @no
+        jsr rconf_yes
+        jmp show_review
+@no:    jmp show_ract
+
+; rconf_yes: run rs_act, save the student, mark rs_done so show_review says
+; DONE (or the disk error). RAM only until this point.
+rconf_yes:
+        lda rs_act
+        beq @clear
+        jsr reset_from
+        jmp @out
+@clear: jsr reset_clear
+@out:   lda #1
+        sta rs_done
+        jsr stu_save
+        lda disk_err
+        beq @ok
+        lda #1
+        sta rs_done
+@ok:    rts
+
 .segment "TRODATA"
 
 ; The scored stops per zone, generated by tools/gen_map.py.
@@ -1592,3 +2340,35 @@ thome_play:
         .byte "Play lessons"
 thome_pw:
         .byte "Change password"
+rzone_title:
+        .byte "RESET SCORES"
+rs_lesson_str:
+        .byte "LESSON "
+rs_game_str:
+        .byte "GAME"
+rs_test_str:
+        .byte "TEST"
+rv_reset:
+        .byte "Reset scores"
+rv_done:
+        .byte "DONE"
+ract_clear:
+        .byte "Clear scores"
+ract_reset:
+        .byte "Reset from here"
+ract_hint_clear:
+        .byte "STARS AND BEST SCORES ONLY"
+ract_hint_reset:
+        .byte "THIS AND ALL AFTER IT"
+rconf_no:
+        .byte "No"
+rconf_yes_s:
+        .byte "Yes"
+rconf_cl1:
+        .byte "This stop's score goes"
+rconf_cl2:
+        .byte "to zero. It stays passed."
+rconf_rl1:
+        .byte "This stop and every stop"
+rconf_rl2:
+        .byte "after it are no longer passed."

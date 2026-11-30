@@ -578,7 +578,12 @@ pointer_on_sel:
 nav_point:
         lda menu_count
         beq @out
-        ldx #0
+; Two items can share a row (the review's Print report and Reset scores).
+; Scan from the last item down to the first so the item starting furthest
+; right on the row wins the hit test.
+        sec
+        sbc #1
+        tax
 @l:     lda mouse_row
         cmp menu_row,x
         bne @next
@@ -593,9 +598,8 @@ nav_point:
         beq @out
         stx menu_sel
         jmp draw_items
-@next:  inx
-        cpx menu_count
-        bne @l
+@next:  dex
+        bpl @l
 @out:   rts
 
 nav_back:
@@ -624,12 +628,24 @@ nav_back:
 @tlist: cmp #SCR_TLIST
         bne @thome
         jmp show_thome
-@thome: cmp #SCR_THOME
-        bne @map
-        jmp teach_logout
-@map:   cmp #SCR_MAP
-        bne @away
-        jmp leave_map
+ @thome: cmp #SCR_THOME
+         bne @rzon
+         jmp teach_logout
+ @rzon:  cmp #SCR_RZONE
+         bne @rsto
+         jmp show_review
+ @rsto:  cmp #SCR_RSTOP
+         bne @ract
+         jmp show_rzone
+ @ract:  cmp #SCR_RACT
+         bne @rcon
+         jmp show_rstop
+ @rcon:  cmp #SCR_RCONF
+         bne @map
+         jmp show_ract
+ @map:   cmp #SCR_MAP
+         bne @away
+         jmp leave_map
 @away:  cmp #SCR_TUNNEL
         beq @stay
         cmp #SCR_GAME
@@ -696,7 +712,19 @@ activate:
 @tlist: cmp #SCR_TLIST
         bne @review
         jmp tlist_pick
-@review: cmp #SCR_REVIEW
-        bne @out
-        jmp review_pick
-@out:   rts
+ @review: cmp #SCR_REVIEW
+         bne @rzona
+         jmp review_pick
+ @rzona: cmp #SCR_RZONE
+         bne @rstoa
+         jmp rzone_pick
+ @rstoa: cmp #SCR_RSTOP
+         bne @racta
+         jmp rstop_pick
+ @racta: cmp #SCR_RACT
+         bne @rcona
+         jmp ract_pick
+ @rcona: cmp #SCR_RCONF
+         bne @out
+         jmp rconf_pick
+ @out:   rts
