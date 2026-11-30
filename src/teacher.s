@@ -43,6 +43,8 @@ rs_zl:          .res 1               ; scratch: reset_from zone loop index
 rs_lb_n:        .res 1               ; scratch: label copy count
 rs_labs:        .res RS_LABS_N * RS_LAB_W
 rs_lablen:      .res RS_LABS_N
+rs_sub_d:       .res 1               ; subtitle depth: 0 name, 1 +zone, 2 +stop
+rs_sub_col:     .res 1               ; subtitle start column, while drawing
 
 .segment "TCODE"
 
@@ -658,7 +660,7 @@ rv_items:
         sta menu_hi
         lda #REV_PRINT_LEN
         sta menu_len
-        lda #REV_PRINT_ROW
+        lda #REV_ITEM_ROW0
         sta menu_row
         lda #MENU_ITEM_COL
         sta menu_col
@@ -672,9 +674,9 @@ rv_items:
         sta menu_hi + 1
         lda #RV_RESET_LEN
         sta menu_len + 1
-        lda #REV_PRINT_ROW
+        lda #REV_ITEM_ROW0 + 1
         sta menu_row + 1
-        lda #REV_RESET_COL
+        lda #MENU_ITEM_COL
         sta menu_col + 1
         lda #2
         sta menu_count
@@ -686,7 +688,10 @@ rv_items:
         sta menu_hi,x
         lda #SET_BACK_LEN
         sta menu_len,x
-        lda #REV_BACK_ROW
+        ; Back on the row after the last item: REV_ITEM_ROW0 + count.
+        lda #REV_ITEM_ROW0
+        clc
+        adc menu_count
         sta menu_row,x
         lda #MENU_ITEM_COL
         sta menu_col,x
@@ -1769,9 +1774,9 @@ show_rzone:
         sta ptr
         lda #>rzone_title
         sta ptr + 1
-        lda #REV_TITLE_ROW
+        lda #MENU_TITLE_ROW
         sta draw_row
-        lda #REV_TITLE_COL
+        lda #RS_TITLE_COL
         sta draw_col
         lda #RZONE_TITLE_LEN
         sta draw_len
@@ -1780,21 +1785,9 @@ show_rzone:
         lda #0
         sta draw_rev
         jsr draw_text
-        lda #<stu_name
-        sta ptr
-        lda #>stu_name
-        sta ptr + 1
-        lda #REV_TITLE_ROW
-        sta draw_row
-        lda #REV_NAME_COL
-        sta draw_col
-        lda name_len
-        sta draw_len
-        lda #COL_TITLE
-        sta draw_ink
         lda #0
-        sta draw_rev
-        jsr draw_text
+        sta rs_sub_d
+        jsr rs_sub_show          ; the student name, centred
         lda #0
         sta menu_count
         sta menu_sel
@@ -1870,29 +1863,24 @@ show_rstop:
         jsr screen_off
         jsr face_main
         jsr clear_display
-        lda rs_z
-        bne @z2t
-        lda #<zone_nm1
+        lda #<rzone_title
         sta ptr
-        lda #>zone_nm1
+        lda #>rzone_title
         sta ptr + 1
-        lda #ZONE1_NAME_LEN
-        bne @tput
-@z2t:   lda #<zone_nm2
-        sta ptr
-        lda #>zone_nm2
-        sta ptr + 1
-        lda #ZONE2_NAME_LEN
-@tput:  sta draw_len
-        lda #REV_TITLE_ROW
+        lda #MENU_TITLE_ROW
         sta draw_row
-        lda #REV_TITLE_COL
+        lda #RS_TITLE_COL
         sta draw_col
+        lda #RZONE_TITLE_LEN
+        sta draw_len
         lda #COL_TITLE
         sta draw_ink
         lda #0
         sta draw_rev
         jsr draw_text
+        lda #1
+        sta rs_sub_d
+        jsr rs_sub_show          ; NAME  ZONE, centred
         ldx rs_z
         lda prog_passed,x
         sta rs_n
@@ -1969,9 +1957,9 @@ show_ract:
         sta ptr
         lda #>rzone_title
         sta ptr + 1
-        lda #REV_TITLE_ROW
+        lda #MENU_TITLE_ROW
         sta draw_row
-        lda #REV_TITLE_COL
+        lda #RS_TITLE_COL
         sta draw_col
         lda #RZONE_TITLE_LEN
         sta draw_len
@@ -1980,48 +1968,9 @@ show_ract:
         lda #0
         sta draw_rev
         jsr draw_text
-        lda #<stu_name
-        sta ptr
-        lda #>stu_name
-        sta ptr + 1
-        lda #REV_TITLE_ROW
-        sta draw_row
-        lda #REV_NAME_COL
-        sta draw_col
-        lda name_len
-        sta draw_len
-        lda #COL_TITLE
-        sta draw_ink
-        lda #0
-        sta draw_rev
-        jsr draw_text
-        lda rs_i
-        jsr rs_build_one
-        sta rs_lb_n
-        ldx rs_i
-        txa
-        asl
-        asl
-        asl
-        sta tmp
-        lda #<rs_labs
-        clc
-        adc tmp
-        sta ptr
-        lda #>rs_labs
-        adc #0
-        sta ptr + 1
-        lda rs_lb_n
-        sta draw_len
-        lda #RACT_STOP_ROW
-        sta draw_row
-        lda #RACT_STOP_COL
-        sta draw_col
-        lda #COL_TITLE
-        sta draw_ink
-        lda #0
-        sta draw_rev
-        jsr draw_text
+        lda #2
+        sta rs_sub_d
+        jsr rs_sub_show          ; NAME  ZONE  STOP, centred
         lda #0
         sta menu_count
         sta menu_sel
@@ -2061,6 +2010,7 @@ show_ract:
         sta screen_id
         jsr draw_items
         jsr ract_hint
+        jsr draw_back_hint
         jsr screen_on
         jmp flush_queue
 
@@ -2111,56 +2061,35 @@ show_rconf:
         jsr clear_display
         lda rs_act
         beq @clear_t
-        lda #<ract_reset
+        lda #<rconf_reset_t
         sta ptr
-        lda #>ract_reset
+        lda #>rconf_reset_t
         sta ptr + 1
-        lda #RACT_RESET_LEN
-        bne @tput
-@clear_t:
-        lda #<ract_clear
-        sta ptr
-        lda #>ract_clear
-        sta ptr + 1
-        lda #RACT_CLEAR_LEN
-@tput:  sta draw_len
-        lda #RCONF_TITLE_ROW
-        sta draw_row
-        lda #RCONF_TITLE_COL
-        sta draw_col
-        lda #COL_TITLE
-        sta draw_ink
-        lda #0
-        sta draw_rev
-        jsr draw_text
-        lda rs_i
-        jsr rs_build_one
-        sta rs_lb_n
-        ldx rs_i
-        txa
-        asl
-        asl
-        asl
-        sta tmp
-        lda #<rs_labs
-        clc
-        adc tmp
-        sta ptr
-        lda #>rs_labs
-        adc #0
-        sta ptr + 1
-        lda rs_lb_n
+        lda #RCONF_RESET_T_LEN
         sta draw_len
-        lda #RCONF_DESC1_ROW
-        sta draw_row
-        lda #RCONF_WORD_COL
+        lda #RCONF_RESET_T_COL
         sta draw_col
+        jmp @tput
+@clear_t:
+        lda #<rconf_clear_t
+        sta ptr
+        lda #>rconf_clear_t
+        sta ptr + 1
+        lda #RCONF_CLEAR_T_LEN
+        sta draw_len
+        lda #RCONF_CLEAR_T_COL
+        sta draw_col
+@tput:  lda #MENU_TITLE_ROW
+        sta draw_row
         lda #COL_TITLE
         sta draw_ink
         lda #0
         sta draw_rev
         jsr draw_text
-        jsr rconf_desc
+        lda #2
+        sta rs_sub_d
+        jsr rs_sub_show          ; NAME  ZONE  STOP, centred
+        jsr rconf_desc           ; the two body lines
         lda #0
         sta menu_count
         sta menu_sel
@@ -2170,17 +2099,26 @@ show_rconf:
         sta menu_hi
         lda #RCONF_NO_LEN
         sta menu_len
-        lda #RCONF_BTN_COL
+        lda #MENU_ITEM_COL
         sta menu_col
         lda #RCONF_ROW_NO
         sta menu_row
-        lda #<rconf_yes_s
+        lda rs_act
+        beq @yes_clear
+        lda #<rconf_yes_reset
         sta menu_lo + 1
-        lda #>rconf_yes_s
+        lda #>rconf_yes_reset
         sta menu_hi + 1
+        jmp @yes_len
+@yes_clear:
+        lda #<rconf_yes_clear
+        sta menu_lo + 1
+        lda #>rconf_yes_clear
+        sta menu_hi + 1
+@yes_len:
         lda #RCONF_YES_LEN
         sta menu_len + 1
-        lda #RCONF_BTN_COL
+        lda #MENU_ITEM_COL
         sta menu_col + 1
         lda #RCONF_ROW_YES
         sta menu_row + 1
@@ -2189,12 +2127,13 @@ show_rconf:
         lda #SCR_RCONF
         sta screen_id
         jsr draw_items
+        jsr draw_back_hint
         jsr screen_on
         jmp flush_queue
 
-; rconf_desc: the two description lines for the picked action.
+; rconf_desc: the two body lines for the picked action, at MENU_ITEM_COL.
 rconf_desc:
-        lda #RCONF_DESC_COL
+        lda #MENU_ITEM_COL
         sta draw_col
         lda #COL_TEXT
         sta draw_ink
@@ -2262,6 +2201,122 @@ rconf_yes:
         lda #RS_DONE_DISK       ; the save failed: show the disk error
         sta rs_done             ; (the RAM change stays; a retry can save)
 @ok:    rts
+
+; rs_centre: A = (40 - A) / 2, the column that centres A across the 40
+; character screen. tmp is scratch.
+rs_centre:
+        sta tmp
+        lda #40
+        sec
+        sbc tmp
+        lsr
+        rts
+
+; rs_zone_len: A = the length of the zone name in rs_z.
+rs_zone_len:
+        lda rs_z
+        bne @z2
+        lda #ZONE1_NAME_LEN
+        rts
+@z2:    lda #ZONE2_NAME_LEN
+        rts
+
+; rs_stop_len: A = the length of the built label for (rs_z, rs_i).
+rs_stop_len:
+        jsr rs_build_one
+        rts
+
+; rs_sub_show: the centred subtitle, per rs_sub_d: 0 the student name, 1 the
+; name and zone name, 2 the name, zone and stop label. The parts sit two
+; spaces apart and the whole line is centred on MENU_SUB_ROW.
+rs_sub_show:
+        lda name_len
+        sta rs_sub_col
+        lda rs_sub_d
+        beq @centre
+        jsr rs_zone_len
+        clc
+        adc #2
+        adc rs_sub_col
+        sta rs_sub_col
+        lda rs_sub_d
+        cmp #1
+        beq @centre
+        jsr rs_stop_len
+        clc
+        adc #2
+        adc rs_sub_col
+        sta rs_sub_col
+@centre: lda rs_sub_col
+        jsr rs_centre
+        sta rs_sub_col
+        lda #<stu_name
+        sta ptr
+        lda #>stu_name
+        sta ptr + 1
+        lda name_len
+        sta draw_len
+        lda rs_sub_col
+        sta draw_col
+        lda #MENU_SUB_ROW
+        sta draw_row
+        lda #COL_TEXT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda rs_sub_d
+        beq @done
+        lda rs_sub_col
+        clc
+        adc name_len
+        adc #2
+        sta rs_sub_col
+        lda rs_z
+        bne @z2s
+        lda #<zone_nm1
+        sta ptr
+        lda #>zone_nm1
+        sta ptr + 1
+        lda #ZONE1_NAME_LEN
+        bne @ztput
+@z2s:   lda #<zone_nm2
+        sta ptr
+        lda #>zone_nm2
+        sta ptr + 1
+        lda #ZONE2_NAME_LEN
+@ztput: sta draw_len
+        lda rs_sub_col
+        sta draw_col
+        lda #MENU_SUB_ROW
+        sta draw_row
+        lda #COL_TEXT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+        lda rs_sub_d
+        cmp #1
+        beq @done
+        jsr rs_zone_len
+        sta rs_lb_n
+        lda rs_sub_col
+        clc
+        adc rs_lb_n
+        adc #2
+        sta rs_sub_col
+        jsr rs_stop_len
+        sta draw_len
+        lda rs_sub_col
+        sta draw_col
+        lda #MENU_SUB_ROW
+        sta draw_row
+        lda #COL_TEXT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
+@done:  rts
 
 .segment "TRODATA"
 
@@ -2360,15 +2415,21 @@ ract_hint_clear:
         .byte "STARS AND BEST SCORES ONLY"
 ract_hint_reset:
         .byte "THIS AND ALL AFTER IT"
+rconf_clear_t:
+        .byte "CLEAR SCORES?"
+rconf_reset_t:
+        .byte "RESET FROM HERE?"
 rconf_no:
-        .byte "No"
-rconf_yes_s:
-        .byte "Yes"
+        .byte "No, go back"
+rconf_yes_clear:
+        .byte "Yes, clear"
+rconf_yes_reset:
+        .byte "Yes, reset"
 rconf_cl1:
-        .byte "This stop's score goes"
+        .byte "Stars and best scores go to zero."
 rconf_cl2:
-        .byte "to zero. It stays passed."
+        .byte "It stays passed."
 rconf_rl1:
-        .byte "This stop and every stop"
+        .byte "This stop and every one after it"
 rconf_rl2:
-        .byte "after it are no longer passed."
+        .byte "must be passed again."

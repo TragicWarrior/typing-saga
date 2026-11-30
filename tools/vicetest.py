@@ -1565,7 +1565,7 @@ def check_teacher_review(disk, lab, c, by_name, check):
             ROOT, "build", "shots", "12_review.png")))
 
         # Print report: the printer banner on the still-up review screen.
-        click(mon, c["REV_PRINT_ROW"])
+        click(mon, c["REV_ITEM_ROW0"])
         banner = b""
         deadline = time.time() + 15
         while time.time() < deadline:
@@ -1580,7 +1580,7 @@ def check_teacher_review(disk, lab, c, by_name, check):
               and banner == b"PRINTED" and ink == c["LES_OK"],
               "id=%d %r ink=%d" % (
                   mon.peek(lab["screen_id"])[0], banner, ink))
-        click(mon, c["REV_BACK_ROW"])
+        click(mon, c["REV_ITEM_ROW0"] + 2)
         sid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=15)
         check("review_click_back", sid == c["SCR_TLIST"], "id=%d" % sid)
 
@@ -1639,7 +1639,7 @@ def check_teacher_review(disk, lab, c, by_name, check):
             sid = wait_sid(mon2, lab, c["SCR_TLIST"], timeout=30)
             click(mon2, c["WHO_ROW0"] + 2 * ada_i)
             sid = wait_sid(mon2, lab, c["SCR_REVIEW"], timeout=30)
-            click(mon2, c["REV_PRINT_ROW"])
+            click(mon2, c["REV_ITEM_ROW0"])
             missing = b""
             deadline = time.time() + 15
             while time.time() < deadline:
@@ -2201,7 +2201,7 @@ def check_teacher_reset(disk, lab, c, by_name, check):
             return
         # rs_item: RS has passed a stop, so the review shows "Reset scores".
         got = peek_chars(mon, cell_addr(
-            c, c["REV_PRINT_ROW"], c["REV_RESET_COL"]), 12)
+            c, c["REV_ITEM_ROW0"] + 1, c["MENU_ITEM_COL"]), 12)
         count = mon.peek(lab["menu_count"])[0]
         check("rs_item", got == b"Reset scores" and count == 3,
               "%r count=%d name=%r" % (got, count, stu_nm()))
@@ -2213,7 +2213,7 @@ def check_teacher_reset(disk, lab, c, by_name, check):
         if not need(c["SCR_REVIEW"], "review"):
             return
         got = peek_chars(mon, cell_addr(
-            c, c["REV_PRINT_ROW"], c["REV_RESET_COL"]), 4)
+            c, c["REV_ITEM_ROW0"] + 1, c["MENU_ITEM_COL"]), 4)
         count = mon.peek(lab["menu_count"])[0]
         check("rs_item_ns", b"Reset" not in got and count == 2,
               "%r count=%d name=%r" % (got, count, stu_nm()))
@@ -2224,7 +2224,7 @@ def check_teacher_reset(disk, lab, c, by_name, check):
             return
 
         # rs_zone: Reset scores -> the zone list (both have passed stops).
-        click_rc(mon, c["REV_PRINT_ROW"], c["REV_RESET_COL"])
+        click_rc(mon, c["REV_ITEM_ROW0"] + 1, c["MENU_ITEM_COL"])
         if not need(c["SCR_RZONE"], "rzone"):
             return
         z1 = peek_chars(mon, cell_addr(
@@ -2261,13 +2261,39 @@ def check_teacher_reset(disk, lab, c, by_name, check):
             c, c["RACT_ROW_RESET"], c["MENU_ITEM_COL"]), 15)
         check("rs_ract", act == b"Clear scores"
               and rst == b"Reset from here", "%r %r" % (act, rst))
+        # rs_layout: the title is centred on row 2, the help line on 14, the
+        # last item is Back.
+        lay_t = peek_chars(mon, cell_addr(
+            c, c["MENU_TITLE_ROW"], c["RS_TITLE_COL"]), 12)
+        lay_h = peek_chars(mon, cell_addr(
+            c, c["RACT_HINT_ROW"], c["RACT_HINT_COL"]), 26)
+        lay_b = peek_chars(mon, cell_addr(
+            c, c["RACT_ROW_BACK"], c["MENU_ITEM_COL"]), 4)
+        check("rs_layout",
+              lay_t == b"RESET SCORES"
+              and lay_h == b"STARS AND BEST SCORES ONLY"
+              and lay_b == b"Back",
+              "%r %r %r" % (lay_t, lay_h, lay_b))
         click(mon, c["RACT_ROW_CLEAR"])
         if not need(c["SCR_RCONF"], "rconf"):
             return
-        no = peek_chars(mon, cell_addr(c, c["RCONF_ROW_NO"], c["RCONF_BTN_COL"]), 2)
-        yes = peek_chars(mon, cell_addr(c, c["RCONF_ROW_YES"], c["RCONF_BTN_COL"]), 3)
-        check("rs_rconf", no == b"No" and yes == b"Yes", "%r %r" % (no, yes))
-        click_rc(mon, c["RCONF_ROW_NO"], c["RCONF_BTN_COL"])
+        no = peek_chars(mon, cell_addr(c, c["RCONF_ROW_NO"], c["MENU_ITEM_COL"]), 11)
+        yes = peek_chars(mon, cell_addr(c, c["RCONF_ROW_YES"], c["MENU_ITEM_COL"]), 10)
+        check("rs_rconf", no == b"No, go back" and yes == b"Yes, clear",
+              "%r %r" % (no, yes))
+        # rs_conf_text: the clear confirm's title and body are exact.
+        ct = peek_chars(mon, cell_addr(
+            c, c["MENU_TITLE_ROW"], c["RCONF_CLEAR_T_COL"]), 13)
+        cl1 = peek_chars(mon, cell_addr(
+            c, c["RCONF_DESC1_ROW"], c["MENU_ITEM_COL"]), 33)
+        cl2 = peek_chars(mon, cell_addr(
+            c, c["RCONF_DESC2_ROW"], c["MENU_ITEM_COL"]), 16)
+        check("rs_conf_text",
+              ct == b"CLEAR SCORES?"
+              and cl1 == b"Stars and best scores go to zero."
+              and cl2 == b"It stays passed.",
+              "%r %r %r" % (ct, cl1, cl2))
+        click_rc(mon, c["RCONF_ROW_NO"], c["MENU_ITEM_COL"])
         if not need(c["SCR_RACT"], "ract"):
             return
         rs_ok("rs_no_file")
@@ -2276,7 +2302,7 @@ def check_teacher_reset(disk, lab, c, by_name, check):
         click(mon, c["RACT_ROW_CLEAR"])
         if not need(c["SCR_RCONF"], "rconf"):
             return
-        click_rc(mon, c["RCONF_ROW_YES"], c["RCONF_BTN_COL"])
+        click_rc(mon, c["RCONF_ROW_YES"], c["MENU_ITEM_COL"])
         if not need(c["SCR_REVIEW"], "review"):
             return
         clear_at(1)
@@ -2312,7 +2338,7 @@ def check_teacher_reset(disk, lab, c, by_name, check):
         # rs_from_z2: TOP RIDGE, 2nd stop, reset from here, Yes.
         if open_rs() is not True:
             return
-        click_rc(mon, c["REV_PRINT_ROW"], c["REV_RESET_COL"])
+        click_rc(mon, c["REV_ITEM_ROW0"] + 1, c["MENU_ITEM_COL"])
         if not need(c["SCR_RZONE"], "rzone"):
             return
         click(mon, c["WHO_ROW0"] + 2)
@@ -2325,9 +2351,18 @@ def check_teacher_reset(disk, lab, c, by_name, check):
         if not need(c["SCR_RCONF"], "rconf"):
             return
         d1 = peek_chars(mon, cell_addr(
-            c, c["RCONF_DESC1_ROW"], c["RCONF_DESC_COL"]), 24)
-        check("rs_rconf_reset", d1 == b"This stop and every stop", "%r" % (d1,))
-        click_rc(mon, c["RCONF_ROW_YES"], c["RCONF_BTN_COL"])
+            c, c["RCONF_DESC1_ROW"], c["MENU_ITEM_COL"]), 32)
+        check("rs_rconf_reset",
+              d1 == b"This stop and every one after it", "%r" % (d1,))
+        # rs_conf_text2: the reset confirm's title and body are exact.
+        rt = peek_chars(mon, cell_addr(
+            c, c["MENU_TITLE_ROW"], c["RCONF_RESET_T_COL"]), 16)
+        rl2 = peek_chars(mon, cell_addr(
+            c, c["RCONF_DESC2_ROW"], c["MENU_ITEM_COL"]), 21)
+        check("rs_conf_text2",
+              rt == b"RESET FROM HERE?" and rl2 == b"must be passed again.",
+              "%r %r" % (rt, rl2))
+        click_rc(mon, c["RCONF_ROW_YES"], c["MENU_ITEM_COL"])
         if not need(c["SCR_REVIEW"], "review"):
             return
         reset_from(1, 1)
@@ -2342,7 +2377,7 @@ def check_teacher_reset(disk, lab, c, by_name, check):
         # Only HOME MEADOW has passed stops now, so it is the first zone item.
         if open_rs() is not True:
             return
-        click_rc(mon, c["REV_PRINT_ROW"], c["REV_RESET_COL"])
+        click_rc(mon, c["REV_ITEM_ROW0"] + 1, c["MENU_ITEM_COL"])
         if not need(c["SCR_RZONE"], "rzone"):
             return
         click(mon, c["WHO_ROW0"])
@@ -2354,7 +2389,7 @@ def check_teacher_reset(disk, lab, c, by_name, check):
         click(mon, c["RACT_ROW_RESET"])
         if not need(c["SCR_RCONF"], "rconf"):
             return
-        click_rc(mon, c["RCONF_ROW_YES"], c["RCONF_BTN_COL"])
+        click_rc(mon, c["RCONF_ROW_YES"], c["MENU_ITEM_COL"])
         if not need(c["SCR_REVIEW"], "review"):
             return
         reset_from(0, 6)
