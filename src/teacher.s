@@ -38,7 +38,7 @@ rs_i:           .res 1               ; reset: stop index in the zone
 rs_act:         .res 1               ; 0 clear scores, 1 reset from here
 rs_n:           .res 1               ; reset: number of selectable items
 rs_k:           .res 1               ; scratch: flat stop index / open mask
-rs_done:        .res 1               ; review msg: 0 none, 1 DONE, 2 disk err
+rs_done:        .res 1               ; review msg: 0 none, RS_DONE_OK, RS_DONE_DISK
 rs_zl:          .res 1               ; scratch: reset_from zone loop index
 rs_lb_n:        .res 1               ; scratch: label copy count
 rs_labs:        .res RS_LABS_N * RS_LAB_W
@@ -315,7 +315,7 @@ show_review:
         jsr draw_back_hint
         lda rs_done
         beq @shown
-        cmp #1
+        cmp #RS_DONE_OK
         bne @rdisk
         lda #0
         sta rs_done
@@ -2254,13 +2254,13 @@ rconf_yes:
         jsr reset_from
         jmp @out
 @clear: jsr reset_clear
-@out:   lda #1
+@out:   lda #RS_DONE_OK
         sta rs_done
         jsr stu_save
         lda disk_err
         beq @ok
-        lda #1
-        sta rs_done
+        lda #RS_DONE_DISK       ; the save failed: show the disk error
+        sta rs_done             ; (the RAM change stays; a retry can save)
 @ok:    rts
 
 .segment "TRODATA"
