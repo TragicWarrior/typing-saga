@@ -63,12 +63,34 @@ copy_screen:
         jmp copy_1000
 
 copy_color:
-        lda #<color_bin
+        lda #<color_rle
         sta ptr
-        lda #>color_bin
+        lda #>color_rle
         sta ptr+1
+        lda #0
+        sta cptr
         lda #>COLORRAM
-        jmp copy_1000
+        sta cptr+1
+        ldy #0
+@loop:  lda (ptr),y
+        beq @done
+        inc ptr
+        bne @nc1
+        inc ptr+1
+@nc1:   sta tmp
+        lda (ptr),y
+        inc ptr
+        bne @nc2
+        inc ptr+1
+@nc2:
+@write: sta (cptr),y
+        inc cptr
+        bne @ok
+        inc cptr+1
+@ok:    dec tmp
+        bne @write
+        jmp @loop
+@done:  rts
 
 copy_pages:
 @pg:    ldy #0

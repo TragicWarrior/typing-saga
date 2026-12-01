@@ -83,6 +83,8 @@ zone_loaded:    .res 1
 walk_on:        .res 1
 walk_frame:     .res 1
 rab_step:       .res 1
+rab_xsgn:       .res 1          ; -1 / 0 / +1, pixels per along unit, x
+rab_ysgn:       .res 1          ; -1 / 0 / +1, pixels per along unit, y
 walk_step:      .res 1
 walk_len:       .res 1
 walk_base:      .res 1
@@ -225,8 +227,8 @@ font_bin:
         .incbin "src/gen/font.bin"
 screen_bin:
         .incbin "src/gen/screen.bin"
-color_bin:
-        .incbin "src/gen/color.bin"
+color_rle:
+        .include "gen/color_rle.inc"
 sprite_bin:
         .incbin "src/gen/sprite.bin"
 traveller_bin:

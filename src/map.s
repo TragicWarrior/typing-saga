@@ -539,8 +539,12 @@ trav_frame:
         rts
 
 .segment "RODATA"
-rab_hop_dy: ; +1, -2, -4, 0
-        .byte 1, $fe, $fc, 0
+rab_along:
+        .byte 0,2,4,6,8,8,8,8,10,12,14,16
+rab_dy:
+        .byte 0,$fa,$f8,$fa,0,0,0,0,$fa,$f8,$fa,0
+rab_hop_frame:
+        .byte 0,1,2,1,3,3,3,0,1,2,1,3
 .segment "CODE"
 
 ; rab_frame: A is a rabbit frame, 0..3. Sprite 1 is the outline (hires,
@@ -587,6 +591,32 @@ place_trav_cell:
         bcc @placed
         inc ptr + 1
 @placed:
+        ldx walk_on
+        beq @xoff_done
+        lda rab_xsgn
+        beq @xoff_done
+        ldx rab_step
+        lda rab_along, x
+        sta tmp
+        lda rab_xsgn
+        bmi @xoff_neg
+        lda ptr
+        clc
+        adc tmp
+        sta ptr
+        lda ptr + 1
+        adc #0
+        sta ptr + 1
+        jmp @xoff_done
+@xoff_neg:
+        lda ptr
+        sec
+        sbc tmp
+        sta ptr
+        lda ptr + 1
+        sbc #0
+        sta ptr + 1
+@xoff_done:
         sei
         lda ptr
         sta $d002               ; sprite 1 x
@@ -619,7 +649,22 @@ place_trav_cell:
         beq @y
         sta tmp
         ldx rab_step
-        lda rab_hop_dy, x
+        lda rab_along, x
+        sta cptr
+        lda rab_ysgn
+        beq @ydy
+        bmi @yneg
+        lda cptr
+        clc
+        adc tmp
+        sta tmp
+        jmp @ydy
+@yneg:  lda tmp
+        sec
+        sbc cptr
+        sta tmp
+@ydy:   ldx rab_step
+        lda rab_dy, x
         clc
         adc tmp
 @y:     sta $d003               ; sprite 1 y
@@ -906,12 +951,10 @@ unwind:
 ; begin_edge: walk map_node toward path_nodes[path_i].
 ; The route index and length come from the source node's record.
 begin_edge:
-        ldx path_i
-        cpx #0
-        bne @nors
         lda #0
         sta rab_step
-@nors:  lda path_nodes,x
+        ldx path_i
+        lda path_nodes,x
         sta walk_dest
         ldx map_node
         jsr node_addr
@@ -991,18 +1034,74 @@ one_step:
         jsr rab_frame
         jsr place_trav_cell
         jmp map_status
-@move:  jsr route_cell
+@move:  lda rab_step
+        bne @place
+        lda walk_step
+        bne @arm_save
+        ldx map_node
+        jsr node_addr
+        ldy #NODE_COL
+        lda (ptr),y
+        sta draw_col
+        ldy #NODE_ROW
+        lda (ptr),y
+        sta draw_row
+@arm_save:
+        lda draw_col
+        sta cptr
+        lda draw_row
+        sta cptr + 1
+        jsr route_cell
+        lda draw_col
+        sec
+        sbc cptr
+        bpl @arm_xnz
+        lda #$ff
+        sta rab_xsgn
+        jmp @arm_y
+@arm_xnz:
+        bne @arm_xpos
+        lda #0
+        sta rab_xsgn
+        jmp @arm_y
+@arm_xpos:
+        lda #1
+        sta rab_xsgn
+@arm_y:
+        lda draw_row
+        sec
+        sbc cptr + 1
+        bpl @arm_ynz
+        lda #$ff
+        sta rab_ysgn
+        jmp @arm_restore
+@arm_ynz:
+        bne @arm_ypos
+        lda #0
+        sta rab_ysgn
+        jmp @arm_restore
+@arm_ypos:
+        lda #1
+        sta rab_ysgn
+@arm_restore:
+        lda cptr
+        sta draw_col
+        lda cptr + 1
+        sta draw_row
+@place:
         jsr place_trav_cell
-        lda rab_step
+        ldx rab_step
+        lda rab_hop_frame, x
         jsr rab_frame
         inc rab_step
         lda rab_step
-        cmp #RAB_FRAMES
-        bcc @wrap
+        cmp #RAB_STEPS
+        bcc @done
+        jsr route_cell
         lda #0
         sta rab_step
-@wrap:  inc walk_step
-        rts
+        inc walk_step
+@done:  rts
 
 ; route_cell: draw_col / draw_row from the current route pair.
 route_cell:

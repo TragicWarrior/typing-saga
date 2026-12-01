@@ -400,6 +400,7 @@ RAB_BODY_SLOT0  = 4
 RAB_LINE_SLOT0  = 8
 RAB_FRAMES      = 4
 RAB_IDLE        = 3
+RAB_STEPS       = 12
 RAB_BODY_SPR    = 3
 RAB_MC1         = 10
 RAB_MC2         = 1

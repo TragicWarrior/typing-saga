@@ -3569,27 +3569,26 @@ def main():
               and open_bar[:len(open_text)] == open_text,
               "node=%s sprite %d,%d bar=%r" % (
                    got, mon.peek(0xD002)[0], mon.peek(0xD003)[0], open_bar))
-        # Hop walk: lesson 1 to lesson 2 is four cells. dbg_hop = 2 holds
-        # the walk; each 1 does exactly one step. The rabbit rides the hop
-        # table crouch/push/air/land (+1,-2,-4,0) and stands on the land
-        # frame, dy 0, on arrival.
+        # Hop walk: lesson 1 to lesson 2 is four metatiles (12 substeps
+        # each). dbg_hop = 2 holds the walk; each 1 does one substep.
         _hops = [n for n in z1["nodes"][lesson_i]["n"]
-                 if n != 255 and n != z1["start"]]
+                  if n != 255 and n != z1["start"]]
         if _hops:
             n2 = _hops[0]
             key, shift = edge_key(z1, lesson_i, n2)
-            hop_dy = [1, -2, -4, 0]
+            rab_along = [0,2,4,6,8,8,8,8,10,12,14,16]
+            rab_dy = [0,-6,-8,-6,0,0,0,0,-6,-8,-6,0]
+            rab_frames = [0,1,2,1,3,3,3,0,1,2,1,3]
             sp3 = c["SCREEN"] + 0x3FB
+            base_x, base_y, base_hi = trav_pos(c, z1["nodes"][lesson_i])
 
             def frame():
                 return mon.peek(sp3)[0] - c["RAB_BODY_SLOT0"]
 
-            def dy_now():
-                y = mon.peek(0xD003)[0]
-                row = mon.peek(lab["draw_row"])[0]
-                base = (row * 8 + c["SPRITE_Y0"] - c["TRAV_UP"]) & 0xFF
-                d = (y - base) & 0xFF
-                return d - 256 if d > 127 else d
+            def x9():
+                lo = mon.peek(0xD002)[0]
+                d10 = mon.peek(0xD010)[0]
+                return lo | ((d10 >> 1 & 1) << 8) | ((d10 >> 3 & 1) << 9)
 
             def step_once():
                 mon.poke_many([(lab["dbg_hop"], 1)])
@@ -3597,7 +3596,6 @@ def main():
                 while (time.time() < dl
                        and mon.peek(lab["dbg_hop"])[0] != 2):
                     time.sleep(0.005)
-                return frame(), dy_now()
 
             old_prog = mon.peek(lab["prog_passed"])[0]
             mon.poke_many([
@@ -3605,37 +3603,44 @@ def main():
                 (lab["dbg_hop"], 2),
             ])
             tap(mon, lab, by_name[key], shift=shift)
-            seq = [step_once() for _ in range(4)]
-            # The stop settles on n2 and map_status leaves draw_row on the
-            # status row, so its standing Y comes from n2's own cell.
-            mon.poke_many([(lab["dbg_hop"], 1)])
-            dl = time.time() + 5
-            while (time.time() < dl
-                   and mon.peek(lab["dbg_hop"])[0] != 2):
-                time.sleep(0.005)
-            stop_dy = (mon.peek(0xD003)[0]
-                       - trav_pos(c, z1["nodes"][n2])[1]) & 0xFF
-            if stop_dy > 127:
-                stop_dy -= 256
-            stop = frame(), stop_dy
-            got_node = mon.peek(lab["map_node"])[0]
+            errors = []
+            for i in range(12):
+                step_once()
+                f = frame()
+                x = x9()
+                y = mon.peek(0xD003)[0]
+                exp_x = (base_x + rab_along[i]) & 0x1FF
+                exp_y = (base_y + rab_dy[i]) & 0xFF
+                if f != rab_frames[i]:
+                    errors.append("i=%d frame=%d want %d" % (i, f, rab_frames[i]))
+                if x != exp_x:
+                    errors.append("i=%d x=%d want %d" % (i, x, exp_x))
+                if y != exp_y:
+                    errors.append("i=%d y=%d want %d" % (i, y, exp_y))
+                if mon.peek(lab["map_node"])[0] != lesson_i:
+                    errors.append("i=%d node changed" % i)
+            for _ in range(36):
+                step_once()
+            step_once()
+            stop_frame = frame()
+            stop_node = mon.peek(lab["map_node"])[0]
+            stop_y = mon.peek(0xD003)[0]
+            exp_stop_y = trav_pos(c, z1["nodes"][n2])[1]
+            if stop_frame != c["RAB_IDLE"]:
+                errors.append("stop frame=%d want %d" % (stop_frame, c["RAB_IDLE"]))
+            if stop_node != n2:
+                errors.append("stop node=%d want %d" % (stop_node, n2))
+            if stop_y != exp_stop_y:
+                errors.append("stop y=%d want %d" % (stop_y, exp_stop_y))
             mon.poke_many([
                 (lab["dbg_hop"], 0),
                 (lab["prog_passed"], old_prog),
                 (lab["map_node"], lesson_i),
                 (lab["prog_node"], lesson_i),
             ])
-            ok_run = (
-                len(seq) == 4
-                and all(seq[k][0] == k for k in range(4))
-                and all(seq[k][1] == hop_dy[k] for k in range(4))
-                and stop[0] == c["RAB_IDLE"]
-                and stop[1] == 0
-                and got_node == n2)
             check("rab_hop",
-                  ok_run,
-                  "seq=%s stop=(%d,%d) node=%d" % (
-                      seq, stop[0], stop[1], got_node))
+                  not errors,
+                  "; ".join(errors[:6]) if errors else "ok 49 substeps")
         # Lesson 1 counts as passed. Toward lesson 3 the traveller
         # stops on lesson 2. Return on locked lesson 3 stays on the map.
         passed_was = mon.peek(lab["prog_passed"])[0]
