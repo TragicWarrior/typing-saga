@@ -45,7 +45,7 @@ dir_ok:         .res 1          ; 1 = roster RAM matches the disk names
 .segment "RODATA"
 
 who_title:      .byte "WHO'S TYPING?"
-who_new:        .byte "NEW STUDENT"
+who_new:        .byte "New student"
 who_more:       .byte "More..."
 who_first:      .byte "First page"
 name_hint:      .byte "LETTERS DIGITS SPACE ."
@@ -1279,28 +1279,41 @@ draw_who:
         lda #MENU_ITEM_COL
         sta menu_col,x
         inc menu_count
+        inx
+@back:  lda #<ui_back
+        sta menu_lo,x
+        lda #>ui_back
+        sta menu_hi,x
+        lda #SET_BACK_LEN
+        sta menu_len,x
+        txa
+        asl
+        clc
+        adc #WHO_ROW0
+        sta menu_row,x
+        lda #MENU_ITEM_COL
+        sta menu_col,x
+        inc menu_count
         lda #SCR_WHO
         sta screen_id
         jmp draw_items
 
-; who_pick: a name row loads that student. The page row (More... or
-; First page, when present) changes page and re-reads. The last row
-; is New student. The disk, not the list, is the limit, so a full
-; page no longer refuses another student.
+; who_pick: a name row loads that student. The last row is Back (to
+; the role screen) and the one before it New student; the only other
+; row, between the names and New student, is the page row (More... or
+; First page), which changes page and re-reads. The disk, not the
+; list, is the limit, so a full page no longer refuses another student.
 who_pick:
         lda menu_sel
         cmp stu_n
         bcc @load
-        lda stu_more
-        bne @haspage
-        lda stu_skip
-        bne @haspage
-        jmp @new
-@haspage:
-        lda menu_sel
-        cmp stu_n
-        beq @nav
-        jmp @new
+        ldx menu_count
+        dex                     ; the last row: Back
+        cpx menu_sel
+        beq @back
+        dex                     ; the row before it: New student
+        cpx menu_sel
+        beq @new
 @nav:   lda #0
         sta dir_ok          ; a page change re-reads, never reuses a page
         lda stu_more
@@ -1313,6 +1326,7 @@ who_pick:
         adc #STU_SLOTS
         sta stu_skip
         jmp who_refresh
+@back:  jmp show_role
 @new:   jmp show_name
 @load:  jsr stu_load
         bcs @bad

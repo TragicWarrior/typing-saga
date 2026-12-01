@@ -209,6 +209,7 @@ MENU_HIT_W      = 28
 MENU_ITEM0_ROW  = 8
 MENU_ITEM1_ROW  = 10
 MENU_ITEM2_ROW  = 12
+MENU_ITEM3_ROW  = 14
 MENU_START_LEN  = 5
 MENU_SET_LEN    = 8
 MENU_PRINT_LEN  = 17
@@ -553,7 +554,7 @@ Z8_STAR3_ACC    = 98
 STU_VER         = 1
 STU_SIZE        = 271
 STU_HDR         = 77
-STU_SLOTS       = 6
+STU_SLOTS       = 5
 STU_NAME_MAX    = 12
 WHO_ROW0        = 6
 WHO_TITLE_COL   = 13
@@ -594,8 +595,8 @@ RV_DONE_LEN     = 4         ; "DONE"
 ; centred on MENU_SUB_ROW.
 RS_TITLE_COL    = 14        ; (40 - 12) / 2, centred "RESET SCORES"
 RZONE_TITLE_LEN = 12        ; "RESET SCORES"
-RACT_HINT_CLEAR_LEN = 26    ; "STARS AND BEST SCORES ONLY"
-RACT_HINT_RESET_LEN = 21    ; "THIS AND ALL AFTER IT"
+RACT_HINT_CLEAR_LEN = 33    ; "CLEAR: STARS AND BEST SCORES ONLY"
+RACT_HINT_RESET_LEN = 28    ; "RESET: THIS AND ALL AFTER IT"
 RS_LAB_W        = 8         ; a stop label is at most "LESSON 9"
 RS_LABS_N       = 8
 RS_LAB_STR_LEN  = 7         ; "LESSON " seed for a lesson label
@@ -610,7 +611,7 @@ RACT_CLEAR_LEN  = 12        ; "Clear scores"
 RACT_RESET_LEN  = 15        ; "Reset from here"
 RACT_BACK_LEN   = 4         ; "Back"
 RACT_HINT_ROW   = 14
-RACT_HINT_COL   = 8
+RACT_HINT2_ROW  = 15
 ; SCR_RCONF: the confirm screen. The title is centred; the name + zone +
 ; stop are the centred subtitle; two body lines; No (the default) then Yes.
 RCONF_CLEAR_T_LEN = 13      ; "CLEAR SCORES?"

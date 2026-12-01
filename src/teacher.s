@@ -2024,27 +2024,32 @@ ract_pick:
         jmp show_rconf
 @back:  jmp show_rstop
 
-; ract_hint: the Clear line when the Clear action is highlighted, else the
-; Reset line.
+; ract_hint: the two fixed hint lines, one per action, under the items.
 ract_hint:
-        lda menu_sel
-        cmp #1
-        bcc @clear
+        lda #<ract_hint_clear
+        sta ptr
+        lda #>ract_hint_clear
+        sta ptr + 1
+        lda #RACT_HINT_CLEAR_LEN
+        sta draw_len
+        lda #RACT_HINT_ROW
+        sta draw_row
+        lda #MENU_ITEM_COL
+        sta draw_col
+        lda #COL_HINT
+        sta draw_ink
+        lda #0
+        sta draw_rev
+        jsr draw_text
         lda #<ract_hint_reset
         sta ptr
         lda #>ract_hint_reset
         sta ptr + 1
         lda #RACT_HINT_RESET_LEN
-        bne @put
-@clear: lda #<ract_hint_clear
-        sta ptr
-        lda #>ract_hint_clear
-        sta ptr + 1
-        lda #RACT_HINT_CLEAR_LEN
-@put:   sta draw_len
-        lda #RACT_HINT_ROW
+        sta draw_len
+        lda #RACT_HINT2_ROW
         sta draw_row
-        lda #RACT_HINT_COL
+        lda #MENU_ITEM_COL
         sta draw_col
         lda #COL_HINT
         sta draw_ink
@@ -2412,9 +2417,9 @@ ract_clear:
 ract_reset:
         .byte "Reset from here"
 ract_hint_clear:
-        .byte "STARS AND BEST SCORES ONLY"
+        .byte "CLEAR: STARS AND BEST SCORES ONLY"
 ract_hint_reset:
-        .byte "THIS AND ALL AFTER IT"
+        .byte "RESET: THIS AND ALL AFTER IT"
 rconf_clear_t:
         .byte "CLEAR SCORES?"
 rconf_reset_t:

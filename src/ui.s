@@ -295,7 +295,7 @@ show_menu:
         lda #0
         sta draw_rev
         jsr draw_text
-        lda #3
+        lda #4
         sta menu_count
         lda #0
         sta menu_sel
@@ -329,6 +329,16 @@ show_menu:
         sta menu_row + 2
         lda #MENU_ITEM_COL
         sta menu_col + 2
+        lda #<ui_back
+        sta menu_lo + 3
+        lda #>ui_back
+        sta menu_hi + 3
+        lda #SET_BACK_LEN
+        sta menu_len + 3
+        lda #MENU_ITEM3_ROW
+        sta menu_row + 3
+        lda #MENU_ITEM_COL
+        sta menu_col + 3
         lda #SCR_MENU
         sta screen_id
         jsr draw_items
@@ -417,7 +427,7 @@ show_role:
         lda #0
         sta draw_rev
         jsr draw_text
-        lda #2
+        lda #3
         sta menu_count
         lda #0
         sta menu_sel
@@ -441,6 +451,16 @@ show_role:
         sta menu_row + 1
         lda #MENU_ITEM_COL
         sta menu_col + 1
+        lda #<ui_back
+        sta menu_lo + 2
+        lda #>ui_back
+        sta menu_hi + 2
+        lda #SET_BACK_LEN
+        sta menu_len + 2
+        lda #MENU_ITEM2_ROW
+        sta menu_row + 2
+        lda #MENU_ITEM_COL
+        sta menu_col + 2
         lda #SCR_ROLE
         sta screen_id
         jsr draw_items
@@ -665,9 +685,13 @@ activate:
         bne @thome
         lda menu_sel
         beq @student
+        cmp #1
+        bne @roleback
         jmp role_teacher
 @student:
         jmp show_who
+@roleback:
+        jmp show_title
 @thome: cmp #SCR_THOME
         bne @pw
         jmp thome_pick
@@ -685,8 +709,12 @@ activate:
         cmp #1
         bne @print
         jmp show_settings
+@print: cmp #2
+        bne @menuback
+        jmp print_card
+@menuback:
+        jmp show_who
 @map:   jmp enter_map
-@print: jmp print_card
 @set:   cmp #SCR_SETTINGS
         bne @who
         lda menu_sel

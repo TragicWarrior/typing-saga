@@ -2261,19 +2261,22 @@ def check_teacher_reset(disk, lab, c, by_name, check):
             c, c["RACT_ROW_RESET"], c["MENU_ITEM_COL"]), 15)
         check("rs_ract", act == b"Clear scores"
               and rst == b"Reset from here", "%r %r" % (act, rst))
-        # rs_layout: the title is centred on row 2, the help line on 14, the
-        # last item is Back.
+        # rs_layout: the title is centred on row 2, the two hint lines on
+        # 14 and 15, the last item is Back.
         lay_t = peek_chars(mon, cell_addr(
             c, c["MENU_TITLE_ROW"], c["RS_TITLE_COL"]), 12)
         lay_h = peek_chars(mon, cell_addr(
-            c, c["RACT_HINT_ROW"], c["RACT_HINT_COL"]), 26)
+            c, c["RACT_HINT_ROW"], c["MENU_ITEM_COL"]), 33)
+        lay_h2 = peek_chars(mon, cell_addr(
+            c, c["RACT_HINT2_ROW"], c["MENU_ITEM_COL"]), 28)
         lay_b = peek_chars(mon, cell_addr(
             c, c["RACT_ROW_BACK"], c["MENU_ITEM_COL"]), 4)
         check("rs_layout",
               lay_t == b"RESET SCORES"
-              and lay_h == b"STARS AND BEST SCORES ONLY"
+              and lay_h == b"CLEAR: STARS AND BEST SCORES ONLY"
+              and lay_h2 == b"RESET: THIS AND ALL AFTER IT"
               and lay_b == b"Back",
-              "%r %r %r" % (lay_t, lay_h, lay_b))
+              "%r %r %r %r" % (lay_t, lay_h, lay_h2, lay_b))
         click(mon, c["RACT_ROW_CLEAR"])
         if not need(c["SCR_RCONF"], "rconf"):
             return
@@ -2703,7 +2706,7 @@ def check_roster_paging(disk, lab, c, by_name, check):
         sid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
         wait_name(mon, 0, t1[0])
 
-        # Page 1: six names, More..., then Back last.
+        # Page 1: five names, More..., then Back last.
         got = shown(mon, 0, slots)
         more = marker(mon, slots, b"More...")
         back = peek_chars(mon, cell_addr(
@@ -2728,7 +2731,7 @@ def check_roster_paging(disk, lab, c, by_name, check):
         sid = wait_sid(mon, lab, c["SCR_REVIEW"], timeout=30)
         head = peek_chars(mon, cell_addr(c, c["REV_TITLE_ROW"], 0), 12)
         check("tpage_review",
-              sid == c["SCR_REVIEW"] and head[:11] == b" SCORES  S7",
+              sid == c["SCR_REVIEW"] and head[:11] == b" SCORES  " + t2[0],
               "id=%d %r" % (sid, head))
 
         # Back resets to page 1; Back is still last and returns home.
@@ -2748,6 +2751,51 @@ def check_roster_paging(disk, lab, c, by_name, check):
         check("tpage_logout",
               sid == c["SCR_ROLE"] and mon.peek(lab["stu_on"])[0] == 0,
               "id=%d on=%d" % (sid, mon.peek(lab["stu_on"])[0]))
+
+
+def check_back_items(disk, lab, c, by_name, check):
+    """The Back item lands where SHIFT+B goes: role to the title, who to
+    role, the main menu to who. Clicked, not keyed. A pristine image keeps
+    the who list empty so the Back row is where an empty list puts it."""
+    bdisk = os.path.join(ROOT, "build", "back-items.d64")
+    shutil.copyfile(os.path.join(ROOT, "build", "typingsaga.d64"), bdisk)
+    mx = c["MENU_ITEM_COL"] * 8 + 4
+
+    def click_row(m, row):
+        y = row * 8 + 4
+        poke_mouse(m, lab, mx, y, 0)
+        poke_mouse(m, lab, mx, y, 1)
+        poke_mouse(m, lab, mx, y, 0)
+
+    with Emulator(bdisk) as mon:
+        ready = wait_ready(mon, lab)
+        if ready is not True:
+            check("back_items", False, str(ready))
+            return
+        tap(mon, lab, by_name["return"])
+        sid = wait_sid(mon, lab, c["SCR_ROLE"], timeout=20)
+        click_row(mon, c["MENU_ITEM2_ROW"])
+        role_ok = wait_sid(mon, lab, c["SCR_TITLE"], timeout=15) == c["SCR_TITLE"]
+        tap(mon, lab, by_name["return"])
+        wait_sid(mon, lab, c["SCR_ROLE"], timeout=20)
+        click_row(mon, c["MENU_ITEM0_ROW"])
+        wait_sid(mon, lab, c["SCR_WHO"], timeout=20)
+        click_row(mon, c["WHO_ROW0"] + 2)
+        who_ok = wait_sid(mon, lab, c["SCR_ROLE"], timeout=15) == c["SCR_ROLE"]
+        click_row(mon, c["MENU_ITEM0_ROW"])
+        wait_sid(mon, lab, c["SCR_WHO"], timeout=20)
+        click_row(mon, c["WHO_ROW0"])
+        wait_sid(mon, lab, c["SCR_NAME"], timeout=20)
+        for letter in ("Z", "Z"):
+            tap(mon, lab, by_name[letter])
+        tap(mon, lab, by_name["return"])
+        wait_sid(mon, lab, c["SCR_MENU"], timeout=30)
+        click_row(mon, c["MENU_ITEM3_ROW"])
+        menu_ok = wait_sid(mon, lab, c["SCR_WHO"], timeout=15) == c["SCR_WHO"]
+        check("back_items",
+              sid == c["SCR_ROLE"] and role_ok and who_ok and menu_ok,
+              "role=%d role_ok=%d who_ok=%d menu_ok=%d" % (
+                  sid, role_ok, who_ok, menu_ok))
 
 
 def main():
@@ -3110,7 +3158,7 @@ def main():
             c, c["WHO_ROW0"], c["MENU_ITEM_COL"]), c["NEW_LEN"])
         check("who_empty",
               mon.peek(lab["screen_id"])[0] == c["SCR_WHO"]
-              and who == b"WHO'S TYPING?" and newbie == b"NEW STUDENT"
+              and who == b"WHO'S TYPING?" and newbie == b"New student"
               and mon.peek(lab["menu_sel"])[0] == 0,
               "id=%d %r %r" % (mon.peek(lab["screen_id"])[0], who, newbie))
         check("shot_who", shot(mon, os.path.join(shots, "09_who.png")))
@@ -3943,6 +3991,9 @@ def main():
     if not fails:
         time.sleep(0.5)
         check_teacher_room(disk, lab, c, by_name, check)
+    if not fails:
+        time.sleep(0.5)
+        check_back_items(disk, lab, c, by_name, check)
     return 1 if fails else 0
 
 
