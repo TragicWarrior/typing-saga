@@ -1565,7 +1565,7 @@ def check_teacher_review(disk, lab, c, by_name, check):
             ROOT, "build", "shots", "12_review.png")))
 
         # Print report: the printer banner on the still-up review screen.
-        click(mon, c["REV_PRINT_ROW"])
+        click(mon, c["REV_ITEM_ROW0"])
         banner = b""
         deadline = time.time() + 15
         while time.time() < deadline:
@@ -1580,7 +1580,7 @@ def check_teacher_review(disk, lab, c, by_name, check):
               and banner == b"PRINTED" and ink == c["LES_OK"],
               "id=%d %r ink=%d" % (
                   mon.peek(lab["screen_id"])[0], banner, ink))
-        click(mon, c["REV_BACK_ROW"])
+        click(mon, c["REV_ITEM_ROW0"] + 2)
         sid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=15)
         check("review_click_back", sid == c["SCR_TLIST"], "id=%d" % sid)
 
@@ -1639,7 +1639,7 @@ def check_teacher_review(disk, lab, c, by_name, check):
             sid = wait_sid(mon2, lab, c["SCR_TLIST"], timeout=30)
             click(mon2, c["WHO_ROW0"] + 2 * ada_i)
             sid = wait_sid(mon2, lab, c["SCR_REVIEW"], timeout=30)
-            click(mon2, c["REV_PRINT_ROW"])
+            click(mon2, c["REV_ITEM_ROW0"])
             missing = b""
             deadline = time.time() + 15
             while time.time() < deadline:
@@ -2029,7 +2029,487 @@ def check_teacher_play(disk, lab, c, by_name, check):
     check("tplay_nosave",
           before[0] == after[0] and before[1] == after[1] and bool(scored),
           "%r -> %r, same bytes=%s" % (
-              before[0], after[0], before[1] == after[1]))
+               before[0], after[0], before[1] == after[1]))
+
+
+def check_teacher_reset(disk, lab, c, by_name, check):
+    """The teacher clears one stop's scores, or resets from a stop forward.
+
+    A student with a passed stop gets a third review item, "Reset scores".
+    It walks zone, stop, action (clear or reset-from-here), and a confirm.
+    Clear zeroes the stars and best scores but keeps the stop passed. Reset
+    from here keeps this stop passed, closes it and every later stop, zeroes
+    their scores, and parks the student at the zone's start. The map then
+    plays the frontier test directly (no gate screen)."""
+    rdisk = os.path.join(ROOT, "build", "teacher-reset.d64")
+    shutil.copyfile(disk, rdisk)
+
+    def c1541(args):
+        return subprocess.run(
+            ["c1541", rdisk] + args, capture_output=True, text=True)
+
+    # Start from a clean student set: wipe .TS/.TN/.PW, then write the
+    # teacher password and two students. c1541 -write takes a local file
+    # then the on-disk name with an ,s type suffix.
+    def put_file(diskname, data):
+        blob = os.path.join(ROOT, "build", "rs-" + diskname.lower())
+        with open(blob, "wb") as fh:
+            fh.write(data)
+        r = c1541(["-write", blob, diskname.lower() + ",s"])
+        assert r.returncode == 0, "write %s %s" % (
+            diskname, r.stderr.strip())
+
+    for ent in student.entries(open(rdisk, "rb").read()):
+        top = ent["name"].upper()
+        if (top.endswith(".TS") or top.endswith(".TN")
+                or top.endswith(".PW")):
+            c1541(["-delete", ent["name"].lower()])
+
+    put_file("TEACHER.PW", teacher_pw.encode("abcd"))
+
+    stars, wpm, acc = [0] * 64, [0] * 64, [0] * 64
+    for k in range(7):            # HOME MEADOW, k=0..6
+        stars[k], wpm[k], acc[k] = [1, 2, 3, 1, 2, 3, 1][k], 30 + k, 95 - k
+    for k, s, w, a in ((8, 2, 37, 97), (9, 3, 38, 96), (10, 1, 39, 95)):
+        stars[k], wpm[k], acc[k] = s, w, a     # TOP RIDGE, k=8,9,10
+    rs = {
+        "ver": 1, "layout": 0, "zone": 2, "node": 0xFF, "open": 3,
+        "passed": [7, 3, 0, 0, 0, 0, 0, 0],
+        "stars": stars, "wpm": wpm, "acc": acc,
+        "keys": [3] + [0] * 63, "sessions": 9,
+    }
+    put_file("RS.TS", student.encode(rs))
+    ns = {
+        "ver": 1, "layout": 0, "zone": 1, "node": 0xFF, "open": 1,
+        "passed": [0, 0, 0, 0, 0, 0, 0, 0],
+        "stars": [0] * 64, "wpm": [0] * 64, "acc": [0] * 64,
+        "keys": [0] * 64, "sessions": 0,
+    }
+    put_file("NS.TS", student.encode(ns))
+
+    def disk_state():
+        image = open(rdisk, "rb").read()
+        ents = student.entries(image)
+        files = {e["name"]: student.read_chain(
+            image, e["track"], e["sector"])
+            for e in ents if e["name"].endswith(".TS")}
+        return sorted(e["name"] for e in ents), files
+
+    before = disk_state()
+    check("tr_setup",
+          teacher_pw.check(student.read_named(rdisk, "TEACHER.PW"), "abcd")
+          and student.decode(student.read_named(rdisk, "RS.TS"))["passed"]
+          == [7, 3, 0, 0, 0, 0, 0, 0],
+          "pw=%r" % (student.read_named(rdisk, "TEACHER.PW"),))
+
+    # Expected file, updated in lockstep with each action.
+    exp = {
+        "passed": list(rs["passed"]), "stars": list(stars), "wpm": list(wpm),
+        "acc": list(acc), "zone": rs["zone"], "node": rs["node"],
+        "open": rs["open"],
+    }
+
+    def clear_at(k):
+        exp["stars"][k] = exp["wpm"][k] = exp["acc"][k] = 0
+
+    def reset_from(z, i):
+        exp["passed"][z] = i
+        for k in range(z * 8 + i, (z + 1) * 8):
+            clear_at(k)
+        for zz in range(z + 1, 8):
+            exp["passed"][zz] = 0
+            for k in range(zz * 8, zz * 8 + 8):
+                clear_at(k)
+            exp["open"] &= ~(1 << zz)
+        if exp["zone"] - 1 >= z:
+            exp["zone"], exp["node"] = z + 1, 0xFF
+
+    def rs_ok(name):
+        got = student.decode(student.read_named(rdisk, "RS.TS"))
+        ok = (got["passed"] == exp["passed"] and got["stars"] == exp["stars"]
+              and got["wpm"] == exp["wpm"] and got["acc"] == exp["acc"]
+              and got["zone"] == exp["zone"] and got["node"] == exp["node"]
+              and got["open"] == exp["open"])
+        check(name, ok, "passed=%r zone=%d node=%d open=%d stars1=%d wpm1=%d"
+              % (got["passed"], got["zone"], got["node"], got["open"],
+                 got["stars"][1], got["wpm"][1]))
+
+    # The roster lists .TS students in disk directory (creation) order, not
+    # alphabetically, so resolve each student's row from the directory.
+    ts = [e["name"] for e in student.entries(open(rdisk, "rb").read())
+          if e["name"].upper().endswith(".TS")]
+
+    def row_of(diskname):
+        for i, nm in enumerate(ts):
+            if nm.upper() == diskname.upper():
+                return c["WHO_ROW0"] + 2 * i
+        raise SystemExit("no roster row for %s" % diskname)
+
+    rs_row = row_of("RS.TS")
+    ns_row = row_of("NS.TS")
+
+    mx = c["MENU_ITEM_COL"] * 8 + 4
+
+    def click_rc(m, row, col):
+        x = col * 8 + 4
+        y = row * 8 + 4
+        poke_mouse(m, lab, x, y, 0)
+        poke_mouse(m, lab, x, y, 1)
+        poke_mouse(m, lab, x, y, 0)
+
+    def click(m, row):
+        click_rc(m, row, c["MENU_ITEM_COL"])
+
+    with Emulator(rdisk) as mon:
+        ready = wait_ready(mon, lab)
+        if ready is not True:
+            check("tr_boot", False, str(ready))
+            return
+
+        def need(sid, name):
+            got = wait_sid(mon, lab, sid, timeout=30)
+            if got != sid:
+                check("tr_wait_" + name, False,
+                      "want %d got %d" % (sid, got))
+            return got == sid
+
+        def stu_nm():
+            n = mon.peek(lab["name_len"])[0]
+            if n < 1 or n > 16:
+                n = 16
+            return bytes(mon.peek(lab["stu_name"], n)).split(b"\x00")[0]
+
+        # Log in as the teacher (abcd).
+        tap(mon, lab, by_name["return"])
+        click(mon, c["MENU_ITEM1_ROW"])
+        if not need(c["SCR_PW"], "pw"):
+            return
+        type_chars(mon, lab, by_name, "abcd")
+        tap(mon, lab, by_name["return"])
+        if not need(c["SCR_THOME"], "thome"):
+            return
+        # Open the student roster, then RS (resolved from directory order).
+        click(mon, c["WHO_ROW0"])
+        if not need(c["SCR_TLIST"], "tlist"):
+            return
+
+        def open_rs():
+            click(mon, rs_row)
+            return need(c["SCR_REVIEW"], "open_rs")
+
+        if not open_rs():
+            return
+        # rs_item: RS has passed a stop, so the review shows "Reset scores".
+        got = peek_chars(mon, cell_addr(
+            c, c["REV_ITEM_ROW0"] + 1, c["MENU_ITEM_COL"]), 12)
+        count = mon.peek(lab["menu_count"])[0]
+        check("rs_item", got == b"Reset scores" and count == 3,
+              "%r count=%d name=%r" % (got, count, stu_nm()))
+        # NS passed nothing: no reset item.
+        tap(mon, lab, by_name["B"])
+        if not need(c["SCR_TLIST"], "tlist"):
+            return
+        click(mon, ns_row)
+        if not need(c["SCR_REVIEW"], "review"):
+            return
+        got = peek_chars(mon, cell_addr(
+            c, c["REV_ITEM_ROW0"] + 1, c["MENU_ITEM_COL"]), 4)
+        count = mon.peek(lab["menu_count"])[0]
+        check("rs_item_ns", b"Reset" not in got and count == 2,
+              "%r count=%d name=%r" % (got, count, stu_nm()))
+        tap(mon, lab, by_name["B"])
+        if not need(c["SCR_TLIST"], "tlist"):
+            return
+        if open_rs() is not True:
+            return
+
+        # rs_zone: Reset scores -> the zone list (both have passed stops).
+        click_rc(mon, c["REV_ITEM_ROW0"] + 1, c["MENU_ITEM_COL"])
+        if not need(c["SCR_RZONE"], "rzone"):
+            return
+        z1 = peek_chars(mon, cell_addr(
+            c, c["WHO_ROW0"], c["MENU_ITEM_COL"]), 11)
+        z2 = peek_chars(mon, cell_addr(
+            c, c["WHO_ROW0"] + 2, c["MENU_ITEM_COL"]), 9)
+        back = peek_chars(mon, cell_addr(
+            c, c["WHO_ROW0"] + 4, c["MENU_ITEM_COL"]), 4)
+        check("rs_zone", z1 == b"HOME MEADOW" and z2 == b"TOP RIDGE"
+              and back == b"Back", "%r %r %r" % (z1, z2, back))
+
+        # rs_stops: HOME MEADOW's stops in road order, then Back.
+        click(mon, c["WHO_ROW0"])
+        if not need(c["SCR_RSTOP"], "rstop"):
+            return
+        labels = [peek_chars(mon, cell_addr(
+            c, c["WHO_ROW0"] + 2 * i, c["MENU_ITEM_COL"]), 9)
+            .rstrip(b" \x00")
+            for i in range(7)]
+        back = peek_chars(mon, cell_addr(
+            c, c["WHO_ROW0"] + 14, c["MENU_ITEM_COL"]), 4)
+        check("rs_stops",
+              labels == [b"LESSON 1", b"LESSON 2", b"LESSON 3", b"GAME",
+                         b"LESSON 4", b"LESSON 5", b"TEST"]
+              and back == b"Back", "%r back=%r" % (labels, back))
+
+        # rs_no: LESSON 2 -> action -> clear -> confirm -> No -> back. No save.
+        click(mon, c["WHO_ROW0"] + 2)
+        if not need(c["SCR_RACT"], "ract"):
+            return
+        act = peek_chars(mon, cell_addr(
+            c, c["RACT_ROW_CLEAR"], c["MENU_ITEM_COL"]), 12)
+        rst = peek_chars(mon, cell_addr(
+            c, c["RACT_ROW_RESET"], c["MENU_ITEM_COL"]), 15)
+        check("rs_ract", act == b"Clear scores"
+              and rst == b"Reset from here", "%r %r" % (act, rst))
+        # rs_layout: the title is centred on row 2, the two hint lines on
+        # 14 and 15, the last item is Back.
+        lay_t = peek_chars(mon, cell_addr(
+            c, c["MENU_TITLE_ROW"], c["RS_TITLE_COL"]), 12)
+        lay_h = peek_chars(mon, cell_addr(
+            c, c["RACT_HINT_ROW"], c["MENU_ITEM_COL"]), 33)
+        lay_h2 = peek_chars(mon, cell_addr(
+            c, c["RACT_HINT2_ROW"], c["MENU_ITEM_COL"]), 28)
+        lay_b = peek_chars(mon, cell_addr(
+            c, c["RACT_ROW_BACK"], c["MENU_ITEM_COL"]), 4)
+        check("rs_layout",
+              lay_t == b"RESET SCORES"
+              and lay_h == b"CLEAR: STARS AND BEST SCORES ONLY"
+              and lay_h2 == b"RESET: THIS AND ALL AFTER IT"
+              and lay_b == b"Back",
+              "%r %r %r %r" % (lay_t, lay_h, lay_h2, lay_b))
+        click(mon, c["RACT_ROW_CLEAR"])
+        if not need(c["SCR_RCONF"], "rconf"):
+            return
+        no = peek_chars(mon, cell_addr(c, c["RCONF_ROW_NO"], c["MENU_ITEM_COL"]), 11)
+        yes = peek_chars(mon, cell_addr(c, c["RCONF_ROW_YES"], c["MENU_ITEM_COL"]), 10)
+        check("rs_rconf", no == b"No, go back" and yes == b"Yes, clear",
+              "%r %r" % (no, yes))
+        # rs_conf_text: the clear confirm's title and body are exact.
+        ct = peek_chars(mon, cell_addr(
+            c, c["MENU_TITLE_ROW"], c["RCONF_CLEAR_T_COL"]), 13)
+        cl1 = peek_chars(mon, cell_addr(
+            c, c["RCONF_DESC1_ROW"], c["MENU_ITEM_COL"]), 33)
+        cl2 = peek_chars(mon, cell_addr(
+            c, c["RCONF_DESC2_ROW"], c["MENU_ITEM_COL"]), 16)
+        check("rs_conf_text",
+              ct == b"CLEAR SCORES?"
+              and cl1 == b"Stars and best scores go to zero."
+              and cl2 == b"It stays passed.",
+              "%r %r %r" % (ct, cl1, cl2))
+        click_rc(mon, c["RCONF_ROW_NO"], c["MENU_ITEM_COL"])
+        if not need(c["SCR_RACT"], "ract"):
+            return
+        rs_ok("rs_no_file")
+
+        # rs_clear: clear -> confirm -> Yes -> the review says DONE, k=1 zeroed.
+        click(mon, c["RACT_ROW_CLEAR"])
+        if not need(c["SCR_RCONF"], "rconf"):
+            return
+        click_rc(mon, c["RCONF_ROW_YES"], c["MENU_ITEM_COL"])
+        if not need(c["SCR_REVIEW"], "review"):
+            return
+        clear_at(1)
+        done = peek_chars(mon, cell_addr(c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), 4)
+        check("rs_clear", done == b"DONE", "%r" % (done,))
+        rs_ok("rs_clear_file")
+        tap(mon, lab, by_name["B"])
+        if not need(c["SCR_TLIST"], "tlist"):
+            return
+
+        # rs_keys: the same walk with the cursor keys and Return, clearing
+        # TOP RIDGE's first stop (k=8).
+        if open_rs() is not True:
+            return
+        tap(mon, lab, by_name["cud"])
+        tap(mon, lab, by_name["return"])
+        tap(mon, lab, by_name["cud"])
+        tap(mon, lab, by_name["return"])
+        tap(mon, lab, by_name["return"])
+        tap(mon, lab, by_name["return"])
+        tap(mon, lab, by_name["cud"])
+        tap(mon, lab, by_name["return"])
+        if not need(c["SCR_REVIEW"], "review"):
+            return
+        clear_at(8)
+        done = peek_chars(mon, cell_addr(c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), 4)
+        check("rs_keys", done == b"DONE", "%r" % (done,))
+        rs_ok("rs_keys_file")
+        tap(mon, lab, by_name["B"])
+        if not need(c["SCR_TLIST"], "tlist"):
+            return
+
+        # rs_from_z2: TOP RIDGE, 2nd stop, reset from here, Yes.
+        if open_rs() is not True:
+            return
+        click_rc(mon, c["REV_ITEM_ROW0"] + 1, c["MENU_ITEM_COL"])
+        if not need(c["SCR_RZONE"], "rzone"):
+            return
+        click(mon, c["WHO_ROW0"] + 2)
+        if not need(c["SCR_RSTOP"], "rstop"):
+            return
+        click(mon, c["WHO_ROW0"] + 2)
+        if not need(c["SCR_RACT"], "ract"):
+            return
+        click(mon, c["RACT_ROW_RESET"])
+        if not need(c["SCR_RCONF"], "rconf"):
+            return
+        d1 = peek_chars(mon, cell_addr(
+            c, c["RCONF_DESC1_ROW"], c["MENU_ITEM_COL"]), 32)
+        check("rs_rconf_reset",
+              d1 == b"This stop and every one after it", "%r" % (d1,))
+        # rs_conf_text2: the reset confirm's title and body are exact.
+        rt = peek_chars(mon, cell_addr(
+            c, c["MENU_TITLE_ROW"], c["RCONF_RESET_T_COL"]), 16)
+        rl2 = peek_chars(mon, cell_addr(
+            c, c["RCONF_DESC2_ROW"], c["MENU_ITEM_COL"]), 21)
+        check("rs_conf_text2",
+              rt == b"RESET FROM HERE?" and rl2 == b"must be passed again.",
+              "%r %r" % (rt, rl2))
+        click_rc(mon, c["RCONF_ROW_YES"], c["MENU_ITEM_COL"])
+        if not need(c["SCR_REVIEW"], "review"):
+            return
+        reset_from(1, 1)
+        done = peek_chars(mon, cell_addr(c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), 4)
+        check("rs_from_z2", done == b"DONE", "%r" % (done,))
+        rs_ok("rs_from_z2_file")
+        tap(mon, lab, by_name["B"])
+        if not need(c["SCR_TLIST"], "tlist"):
+            return
+
+        # rs_from_gate: HOME MEADOW, the test gate, reset from here, Yes.
+        # Only HOME MEADOW has passed stops now, so it is the first zone item.
+        if open_rs() is not True:
+            return
+        click_rc(mon, c["REV_ITEM_ROW0"] + 1, c["MENU_ITEM_COL"])
+        if not need(c["SCR_RZONE"], "rzone"):
+            return
+        click(mon, c["WHO_ROW0"])
+        if not need(c["SCR_RSTOP"], "rstop"):
+            return
+        click(mon, c["WHO_ROW0"] + 12)
+        if not need(c["SCR_RACT"], "ract"):
+            return
+        click(mon, c["RACT_ROW_RESET"])
+        if not need(c["SCR_RCONF"], "rconf"):
+            return
+        click_rc(mon, c["RCONF_ROW_YES"], c["MENU_ITEM_COL"])
+        if not need(c["SCR_REVIEW"], "review"):
+            return
+        reset_from(0, 6)
+        done = peek_chars(mon, cell_addr(c, c["DISK_MSG_ROW"], c["DISK_MSG_COL"]), 4)
+        check("rs_from_gate", done == b"DONE", "%r" % (done,))
+        rs_ok("rs_from_gate_file")
+
+        # rs_others: the other student file is byte-identical to the start.
+        after = disk_state()
+        check("rs_others", after[0] == before[0]
+              and after[1].get("NS.TS") == before[1].get("NS.TS"),
+              "%r -> %r" % (before[0], after[0]))
+
+        # rs_play_after: log out, log in as RS. The map opens on zone 1's
+        # start; walking to the frontier test gate and pressing Return opens
+        # the lesson directly (there is no gate screen for a frontier gate).
+        z1m = gen_map.build(os.path.join(ROOT, "maps", "zone1.txt"))
+        gate_i, _g = node_named(z1m, gen_map.GATE)
+        start_i, _s = node_named(z1m, gen_map.START)
+        tap(mon, lab, by_name["B"])
+        tap(mon, lab, by_name["B"])
+        if not need(c["SCR_THOME"], "thome"):
+            return
+        click(mon, c["WHO_ROW0"] + 6)       # Log out
+        for _ in range(4):
+            if mon.peek(lab["screen_id"])[0] == c["SCR_WHO"]:
+                break
+            tap(mon, lab, by_name["return"])
+            wait_sid(mon, lab, c["SCR_WHO"], timeout=10)
+        if mon.peek(lab["screen_id"])[0] != c["SCR_WHO"]:
+            check("rs_play_login", False,
+                  "id=%d" % mon.peek(lab["screen_id"])[0])
+            return
+        click(mon, rs_row)                  # RS
+        if not need(c["SCR_MENU"], "rs_menu"):
+            return
+        tap(mon, lab, by_name["return"])
+        sid = wait_sid(mon, lab, c["SCR_MAP"], timeout=30)
+        zone = mon.peek(lab["prog_zone"])[0]
+        node = mon.peek(lab["map_node"])[0]
+        check("rs_play_map", sid == c["SCR_MAP"] and zone == 1
+              and node == start_i,
+              "id=%d zone=%d node=%d start=%d" % (sid, zone, node, start_i))
+        here = walk_nodes(mon, lab, by_name, z1m, start_i, gate_i)
+        enter = back = 0
+        if here == gate_i:
+            tap(mon, lab, by_name["return"])
+            enter = wait_sid(mon, lab, c["SCR_LESSON"], timeout=10)
+            check("rs_play_gate", enter == c["SCR_LESSON"],
+                  "node=%s enter=%d" % (here, enter))
+        else:
+            check("rs_play_gate", False, "walked to %s want %d" % (here, gate_i))
+
+    check("tr_done", True)
+
+
+def check_teacher_room(disk, lab, c, by_name, check):
+    """The TEACH module moved down to $A802 must not touch the map charset at
+    $A000-$A7FF. Load the charset as a student (zone 1 map), quit to the title
+    screen, then log in as the teacher: TEACH loads now while teach_loaded was
+    0, and the charset bytes must still equal build/chr1.prg's body."""
+    rdisk = os.path.join(ROOT, "build", "teach-room.d64")
+    shutil.copyfile(disk, rdisk)
+    z1 = gen_map.build(os.path.join(ROOT, "maps", "zone1.txt"))
+    start_i, start_node = node_named(z1, gen_map.START)
+    mx = c["MENU_ITEM_COL"] * 8 + 4
+
+    def click(m, row):
+        y = row * 8 + 4
+        poke_mouse(m, lab, mx, y, 0)
+        poke_mouse(m, lab, mx, y, 1)
+        poke_mouse(m, lab, mx, y, 0)
+
+    with Emulator(rdisk) as mon:
+        ready = wait_ready(mon, lab)
+        if ready is not True:
+            check("troom_boot", False, str(ready))
+            return
+        # Student first: title -> role -> who -> menu -> map loads the zone 1
+        # charset at $A000. Four returns walk the whole chain.
+        for _ in range(4):
+            tap(mon, lab, by_name["return"])
+        settled = wait_settled_map(
+            mon, lab, c, 1, z1["name"], start_i, start_node)
+        check("troom_student_map",
+              settled and mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
+              and mon.peek(lab["prog_zone"])[0] == 1
+              and mon.peek(lab["teach_loaded"])[0] == 0,
+              "settled=%s id=%d zone=%d loaded=%d" % (
+                  settled, mon.peek(lab["screen_id"])[0],
+                  mon.peek(lab["prog_zone"])[0],
+                  mon.peek(lab["teach_loaded"])[0]))
+        if not settled:
+            return
+        # Quit to the title screen; the charset stays resident at $A000.
+        tap(mon, lab, by_name["Q"])
+        check("troom_quit",
+              wait_sid(mon, lab, c["SCR_TITLE"], timeout=30) == c["SCR_TITLE"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+        # Teacher login: TEACH loads here, after the charset is in place.
+        tap(mon, lab, by_name["return"])
+        click(mon, c["MENU_ITEM1_ROW"])
+        wait_sid(mon, lab, c["SCR_PW"], timeout=30)
+        type_chars(mon, lab, by_name, "abcd")
+        tap(mon, lab, by_name["return"])
+        sid = wait_sid(mon, lab, c["SCR_THOME"], timeout=30)
+        chr1_prg = open(
+            os.path.join(ROOT, "build", "chr1.prg"), "rb").read()[2:]
+        charset = bytes(mon.peek(c["MAP_FONT"], 2048))
+        check("teach_room",
+              sid == c["SCR_THOME"]
+              and mon.peek(lab["teach_loaded"])[0] == 1
+              and len(chr1_prg) == 2048
+              and charset == chr1_prg,
+              "id=%d loaded=%d charset n=%d match=%s" % (
+                  sid, mon.peek(lab["teach_loaded"])[0], len(chr1_prg),
+                  charset == chr1_prg))
 
 
 def check_roster_paging(disk, lab, c, by_name, check):
@@ -2226,7 +2706,7 @@ def check_roster_paging(disk, lab, c, by_name, check):
         sid = wait_sid(mon, lab, c["SCR_TLIST"], timeout=30)
         wait_name(mon, 0, t1[0])
 
-        # Page 1: six names, More..., then Back last.
+        # Page 1: five names, More..., then Back last.
         got = shown(mon, 0, slots)
         more = marker(mon, slots, b"More...")
         back = peek_chars(mon, cell_addr(
@@ -2251,7 +2731,7 @@ def check_roster_paging(disk, lab, c, by_name, check):
         sid = wait_sid(mon, lab, c["SCR_REVIEW"], timeout=30)
         head = peek_chars(mon, cell_addr(c, c["REV_TITLE_ROW"], 0), 12)
         check("tpage_review",
-              sid == c["SCR_REVIEW"] and head[:11] == b" SCORES  S7",
+              sid == c["SCR_REVIEW"] and head[:11] == b" SCORES  " + t2[0],
               "id=%d %r" % (sid, head))
 
         # Back resets to page 1; Back is still last and returns home.
@@ -2271,6 +2751,51 @@ def check_roster_paging(disk, lab, c, by_name, check):
         check("tpage_logout",
               sid == c["SCR_ROLE"] and mon.peek(lab["stu_on"])[0] == 0,
               "id=%d on=%d" % (sid, mon.peek(lab["stu_on"])[0]))
+
+
+def check_back_items(disk, lab, c, by_name, check):
+    """The Back item lands where SHIFT+B goes: role to the title, who to
+    role, the main menu to who. Clicked, not keyed. A pristine image keeps
+    the who list empty so the Back row is where an empty list puts it."""
+    bdisk = os.path.join(ROOT, "build", "back-items.d64")
+    shutil.copyfile(os.path.join(ROOT, "build", "typingsaga.d64"), bdisk)
+    mx = c["MENU_ITEM_COL"] * 8 + 4
+
+    def click_row(m, row):
+        y = row * 8 + 4
+        poke_mouse(m, lab, mx, y, 0)
+        poke_mouse(m, lab, mx, y, 1)
+        poke_mouse(m, lab, mx, y, 0)
+
+    with Emulator(bdisk) as mon:
+        ready = wait_ready(mon, lab)
+        if ready is not True:
+            check("back_items", False, str(ready))
+            return
+        tap(mon, lab, by_name["return"])
+        sid = wait_sid(mon, lab, c["SCR_ROLE"], timeout=20)
+        click_row(mon, c["MENU_ITEM2_ROW"])
+        role_ok = wait_sid(mon, lab, c["SCR_TITLE"], timeout=15) == c["SCR_TITLE"]
+        tap(mon, lab, by_name["return"])
+        wait_sid(mon, lab, c["SCR_ROLE"], timeout=20)
+        click_row(mon, c["MENU_ITEM0_ROW"])
+        wait_sid(mon, lab, c["SCR_WHO"], timeout=20)
+        click_row(mon, c["WHO_ROW0"] + 2)
+        who_ok = wait_sid(mon, lab, c["SCR_ROLE"], timeout=15) == c["SCR_ROLE"]
+        click_row(mon, c["MENU_ITEM0_ROW"])
+        wait_sid(mon, lab, c["SCR_WHO"], timeout=20)
+        click_row(mon, c["WHO_ROW0"])
+        wait_sid(mon, lab, c["SCR_NAME"], timeout=20)
+        for letter in ("Z", "Z"):
+            tap(mon, lab, by_name[letter])
+        tap(mon, lab, by_name["return"])
+        wait_sid(mon, lab, c["SCR_MENU"], timeout=30)
+        click_row(mon, c["MENU_ITEM3_ROW"])
+        menu_ok = wait_sid(mon, lab, c["SCR_WHO"], timeout=15) == c["SCR_WHO"]
+        check("back_items",
+              sid == c["SCR_ROLE"] and role_ok and who_ok and menu_ok,
+              "role=%d role_ok=%d who_ok=%d menu_ok=%d" % (
+                  sid, role_ok, who_ok, menu_ok))
 
 
 def main():
@@ -2633,7 +3158,7 @@ def main():
             c, c["WHO_ROW0"], c["MENU_ITEM_COL"]), c["NEW_LEN"])
         check("who_empty",
               mon.peek(lab["screen_id"])[0] == c["SCR_WHO"]
-              and who == b"WHO'S TYPING?" and newbie == b"NEW STUDENT"
+              and who == b"WHO'S TYPING?" and newbie == b"New student"
               and mon.peek(lab["menu_sel"])[0] == 0,
               "id=%d %r %r" % (mon.peek(lab["screen_id"])[0], who, newbie))
         check("shot_who", shot(mon, os.path.join(shots, "09_who.png")))
@@ -2875,8 +3400,8 @@ def main():
                   mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021),
                   zone_name, mon.peek(lab["map_node"])[0], sx, sy, sh, d018,
                   mon.peek(0xD01C)[0], vic_color(mon, 0xD025),
-                  vic_color(mon, 0xD026), vic_color(mon, 0xD028),
-                  chr1 == z1["charset"]))
+                   vic_color(mon, 0xD026), vic_color(mon, 0xD028),
+                   chr1 == z1["charset"]))
         bar = bytes(mon.peek(cell_addr(c, 24, 2), 5))
         blank_bar = bytes(mon.peek(cell_addr(c, 23, 1), 8))
         check("map_back_hint", bar == b"START" and blank_bar == b" " * 8,
@@ -3460,6 +3985,15 @@ def main():
     if not fails:
         time.sleep(0.5)
         check_teacher_play(disk, lab, c, by_name, check)
+    if not fails:
+        time.sleep(0.5)
+        check_teacher_reset(disk, lab, c, by_name, check)
+    if not fails:
+        time.sleep(0.5)
+        check_teacher_room(disk, lab, c, by_name, check)
+    if not fails:
+        time.sleep(0.5)
+        check_back_items(disk, lab, c, by_name, check)
     return 1 if fails else 0
 
 

@@ -1252,7 +1252,7 @@ show_tunnel:
         inc menu_count
 @zone2: lda prog_open
         and #(1 << 1)           ; 2, zone 2
-        beq @draw
+        beq @backit
         ldy menu_count
         lda #2
         sta tunnel_id,y
@@ -1270,7 +1270,22 @@ show_tunnel:
         lda #MENU_ITEM_COL
         sta menu_col,y
         inc menu_count
-@draw:  lda #SCR_TUNNEL
+@backit: ldy menu_count
+        lda #<ui_back
+        sta menu_lo,y
+        lda #>ui_back
+        sta menu_hi,y
+        lda #SET_BACK_LEN
+        sta menu_len,y
+        tya
+        asl
+        clc
+        adc #MENU_ITEM0_ROW
+        sta menu_row,y
+        lda #MENU_ITEM_COL
+        sta menu_col,y
+        inc menu_count
+@draw:   lda #SCR_TUNNEL
         sta screen_id
         jsr draw_items
         jsr draw_back_hint
@@ -1279,7 +1294,14 @@ show_tunnel:
 
 ; tunnel_go: the highlighted zone. prog_node NODE_NONE picks its start.
 tunnel_go:
-        ldy menu_sel
+        lda menu_sel
+        tay
+        sta tmp
+        lda menu_count
+        sec
+        sbc #1
+        cmp tmp
+        beq @back
         lda tunnel_id,y
         sta prog_zone
         lda #NODE_NONE
@@ -1288,6 +1310,7 @@ tunnel_go:
         jsr stu_save
         jsr show_map
         jmp disk_msg
+@back:  jmp show_map
 
 ; poll_pass: dbg_pass marks the stop under the traveller when that
 ; stop is the next one. dbg_stars is clamped to 0..3. Passing the

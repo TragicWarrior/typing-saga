@@ -29,9 +29,8 @@
 ;   $9000-$9FFF  VIC character ROM (CPU RAM if BASIC is out; not for the VIC)
 ;   $A000-$A7FF  this zone's map charset. Nothing else uses it. The VIC
 ;                sees RAM here. load_module unpacks z1chr / z2chr in place.
-;   $A800-$AFFD  unused
-;   $AFFE-$AFFF  packed load word for the TEACH module
-;   $B000-$BDFF  TEACH module, unpacked by load_module (code and text)
+;   $A800-$A801  packed load word for the TEACH module
+;   $A802-$BDFF  TEACH module, unpacked by load_module (code and text)
 ;   $BE00-$BFFF  teacher BSS
 ;   $C000-       resident loader. Later modules call load_module here.
 ;   $D800-$DBE7  colour RAM
@@ -46,7 +45,7 @@ SCREEN          = $8400
 FONT            = $8800
 COLORRAM        = $D800
 MAIN_ENTRY      = $0801
-TEACH_BASE      = $B000
+TEACH_BASE      = $A802
 LOADER          = $C000
 
 ; VIC mode. D016_MODE is multicolor (bit 4) and 40 columns (bit 3).
@@ -161,6 +160,10 @@ SCR_PW          = 13
 SCR_TLIST       = 14
 SCR_REVIEW      = 15
 SCR_THOME       = 16
+SCR_RZONE       = 17
+SCR_RSTOP       = 18
+SCR_RACT        = 19
+SCR_RCONF       = 20
 
 ; 1351 in control port 1. Bits 7-6 of $DC00 select the SID pot mux:
 ; 01 is port 1, 10 is port 2. $7F keeps bits 5-0 high (no extra row)
@@ -199,12 +202,14 @@ TITLE_HINT_ROW  = 12
 TITLE_HINT_COL  = 9
 TITLE_HINT_LEN  = 21
 MENU_TITLE_ROW  = 2
+MENU_SUB_ROW    = 4
 MENU_TITLE_COL  = 14
 MENU_ITEM_COL   = 4
 MENU_HIT_W      = 28
 MENU_ITEM0_ROW  = 8
 MENU_ITEM1_ROW  = 10
 MENU_ITEM2_ROW  = 12
+MENU_ITEM3_ROW  = 14
 MENU_START_LEN  = 5
 MENU_SET_LEN    = 8
 MENU_PRINT_LEN  = 17
@@ -261,6 +266,8 @@ THOME_TITLE_LEN = 7
 THOME_STUDENTS_LEN = 8
 THOME_PLAY_LEN    = 12
 THOME_PW_LEN      = 15
+RS_DONE_OK      = 1             ; review after a reset: say DONE
+RS_DONE_DISK    = 2             ; review after a reset: the save failed
 THOME_ITEMS       = 4           ; Students, Play lessons, Change pw, Log out
 TLIST_BACK_LEN  = 4             ; "Back", the teacher list's last row
 BACK_HINT_ROW   = 24
@@ -409,6 +416,9 @@ ZONE2_NAME_LEN  = 9
 PROG_FILE_VER   = 1
 PROG_PASSED_OFF = 5
 PROG_STARS_OFF  = 13
+; Stops per zone: prog_passed and the score tables are indexed by a flat
+; k = zone * STOPS_PER_ZONE + stop.
+STOPS_PER_ZONE  = 8
 ; Teacher play: every stop in the zone is open. 8 is past the last
 ; pass index, so a stop never matches prog_passed and the frontier
 ; never advances. prog_open opens every zone that has a map file.
@@ -544,7 +554,7 @@ Z8_STAR3_ACC    = 98
 STU_VER         = 1
 STU_SIZE        = 271
 STU_HDR         = 77
-STU_SLOTS       = 6
+STU_SLOTS       = 5
 STU_NAME_MAX    = 12
 WHO_ROW0        = 6
 WHO_TITLE_COL   = 13
@@ -575,10 +585,49 @@ REV_ACC_LAB_COL = 26
 REV_ACC_COL     = 30
 REV_LAB_LEN     = 3
 REV_NONE_LEN    = 21
-REV_PRINT_ROW   = 20
-REV_BACK_ROW    = 21
+REV_ITEM_ROW0   = 19        ; Print report, Reset scores, Back: one per row
 REV_PRINT_LEN   = 12
 REV_ZONE_STEP   = 8
+RV_RESET_LEN    = 12        ; "Reset scores"
+RV_DONE_LEN     = 4         ; "DONE"
+; Teacher reset screens: clear scores or reset from here, off the review.
+; The title is centred on MENU_TITLE_ROW; the name (plus zone, stop) sit
+; centred on MENU_SUB_ROW.
+RS_TITLE_COL    = 14        ; (40 - 12) / 2, centred "RESET SCORES"
+RZONE_TITLE_LEN = 12        ; "RESET SCORES"
+RACT_HINT_CLEAR_LEN = 33    ; "CLEAR: STARS AND BEST SCORES ONLY"
+RACT_HINT_RESET_LEN = 28    ; "RESET: THIS AND ALL AFTER IT"
+RS_LAB_W        = 8         ; a stop label is at most "LESSON 9"
+RS_LABS_N       = 8
+RS_LAB_STR_LEN  = 7         ; "LESSON " seed for a lesson label
+RS_GAME_STR_LEN = 4         ; "GAME"
+RS_TEST_STR_LEN = 4         ; "TEST"
+; SCR_RACT: the action screen. Clear / Reset / Back at 6 / 8 / 10, the
+; help line for the highlighted item at 14.
+RACT_ROW_CLEAR  = 6
+RACT_ROW_RESET  = 8
+RACT_ROW_BACK   = 10
+RACT_CLEAR_LEN  = 12        ; "Clear scores"
+RACT_RESET_LEN  = 15        ; "Reset from here"
+RACT_BACK_LEN   = 4         ; "Back"
+RACT_HINT_ROW   = 14
+RACT_HINT2_ROW  = 15
+; SCR_RCONF: the confirm screen. The title is centred; the name + zone +
+; stop are the centred subtitle; two body lines; No (the default) then Yes.
+RCONF_CLEAR_T_LEN = 13      ; "CLEAR SCORES?"
+RCONF_CLEAR_T_COL = 13      ; (40 - 13) / 2
+RCONF_RESET_T_LEN = 16      ; "RESET FROM HERE?"
+RCONF_RESET_T_COL = 12      ; (40 - 16) / 2
+RCONF_DESC1_ROW   = 6       ; the two body lines, rows 6 and 7
+RCONF_DESC2_ROW   = 7
+RCONF_ROW_NO      = 10
+RCONF_ROW_YES     = 12
+RCONF_NO_LEN      = 11      ; "No, go back"
+RCONF_YES_LEN     = 10      ; "Yes, clear" / "Yes, reset"
+RCONF_CL1_LEN     = 33      ; "Stars and best scores go to zero."
+RCONF_CL2_LEN     = 16      ; "It stays passed."
+RCONF_RL1_LEN     = 32      ; "This stop and every one after it"
+RCONF_RL2_LEN     = 21      ; "must be passed again."
 ; An empty teacher list says so under the Log out row.
 TLIST_EMPTY_ROW = WHO_ROW0 + 4
 TLIST_EMPTY_COL = 12

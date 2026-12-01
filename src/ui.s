@@ -295,7 +295,7 @@ show_menu:
         lda #0
         sta draw_rev
         jsr draw_text
-        lda #3
+        lda #4
         sta menu_count
         lda #0
         sta menu_sel
@@ -329,6 +329,16 @@ show_menu:
         sta menu_row + 2
         lda #MENU_ITEM_COL
         sta menu_col + 2
+        lda #<ui_back
+        sta menu_lo + 3
+        lda #>ui_back
+        sta menu_hi + 3
+        lda #SET_BACK_LEN
+        sta menu_len + 3
+        lda #MENU_ITEM3_ROW
+        sta menu_row + 3
+        lda #MENU_ITEM_COL
+        sta menu_col + 3
         lda #SCR_MENU
         sta screen_id
         jsr draw_items
@@ -417,7 +427,7 @@ show_role:
         lda #0
         sta draw_rev
         jsr draw_text
-        lda #2
+        lda #3
         sta menu_count
         lda #0
         sta menu_sel
@@ -441,6 +451,16 @@ show_role:
         sta menu_row + 1
         lda #MENU_ITEM_COL
         sta menu_col + 1
+        lda #<ui_back
+        sta menu_lo + 2
+        lda #>ui_back
+        sta menu_hi + 2
+        lda #SET_BACK_LEN
+        sta menu_len + 2
+        lda #MENU_ITEM2_ROW
+        sta menu_row + 2
+        lda #MENU_ITEM_COL
+        sta menu_col + 2
         lda #SCR_ROLE
         sta screen_id
         jsr draw_items
@@ -578,7 +598,12 @@ pointer_on_sel:
 nav_point:
         lda menu_count
         beq @out
-        ldx #0
+; Two items can share a row (the review's Print report and Reset scores).
+; Scan from the last item down to the first so the item starting furthest
+; right on the row wins the hit test.
+        sec
+        sbc #1
+        tax
 @l:     lda mouse_row
         cmp menu_row,x
         bne @next
@@ -593,9 +618,8 @@ nav_point:
         beq @out
         stx menu_sel
         jmp draw_items
-@next:  inx
-        cpx menu_count
-        bne @l
+@next:  dex
+        bpl @l
 @out:   rts
 
 nav_back:
@@ -624,12 +648,24 @@ nav_back:
 @tlist: cmp #SCR_TLIST
         bne @thome
         jmp show_thome
-@thome: cmp #SCR_THOME
-        bne @map
-        jmp teach_logout
-@map:   cmp #SCR_MAP
-        bne @away
-        jmp leave_map
+ @thome: cmp #SCR_THOME
+         bne @rzon
+         jmp teach_logout
+ @rzon:  cmp #SCR_RZONE
+         bne @rsto
+         jmp show_review
+ @rsto:  cmp #SCR_RSTOP
+         bne @ract
+         jmp show_rzone
+ @ract:  cmp #SCR_RACT
+         bne @rcon
+         jmp show_rstop
+ @rcon:  cmp #SCR_RCONF
+         bne @map
+         jmp show_ract
+ @map:   cmp #SCR_MAP
+         bne @away
+         jmp leave_map
 @away:  cmp #SCR_TUNNEL
         beq @stay
         cmp #SCR_GAME
@@ -649,9 +685,13 @@ activate:
         bne @thome
         lda menu_sel
         beq @student
+        cmp #1
+        bne @roleback
         jmp role_teacher
 @student:
         jmp show_who
+@roleback:
+        jmp show_title
 @thome: cmp #SCR_THOME
         bne @pw
         jmp thome_pick
@@ -669,8 +709,12 @@ activate:
         cmp #1
         bne @print
         jmp show_settings
+@print: cmp #2
+        bne @menuback
+        jmp print_card
+@menuback:
+        jmp show_who
 @map:   jmp enter_map
-@print: jmp print_card
 @set:   cmp #SCR_SETTINGS
         bne @who
         lda menu_sel
@@ -696,7 +740,19 @@ activate:
 @tlist: cmp #SCR_TLIST
         bne @review
         jmp tlist_pick
-@review: cmp #SCR_REVIEW
-        bne @out
-        jmp review_pick
-@out:   rts
+ @review: cmp #SCR_REVIEW
+         bne @rzona
+         jmp review_pick
+ @rzona: cmp #SCR_RZONE
+         bne @rstoa
+         jmp rzone_pick
+ @rstoa: cmp #SCR_RSTOP
+         bne @racta
+         jmp rstop_pick
+ @racta: cmp #SCR_RACT
+         bne @rcona
+         jmp ract_pick
+ @rcona: cmp #SCR_RCONF
+         bne @out
+         jmp rconf_pick
+ @out:   rts
