@@ -16,7 +16,7 @@ ui_pc:          .byte "Mimic PC layout (default)"
 ui_c64:         .byte "Use C64 layout"
 ui_back:        .byte "Back"
 ui_back_hint:   .byte "SHIFT+B = BACK"
-ui_b_hint:      .byte "SHIFT+B = BACK"
+ui_b_hint = ui_back_hint
 
 .segment "CODE"
 

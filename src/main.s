@@ -54,6 +54,7 @@ dbg_mbtn:       .res 1
 dbg_potx:       .res 1          ; raw pot byte, noise bit included
 dbg_poty:       .res 1
 dbg_psync:      .res 1          ; non-zero: capture pots, do not move
+dbg_hop:        .res 1          ; 0 timed, 1 one step, 2 hold
 screen_id:      .res 1
 menu_sel:       .res 1
 menu_count:     .res 1
@@ -81,6 +82,7 @@ map_node:       .res 1
 zone_loaded:    .res 1
 walk_on:        .res 1
 walk_frame:     .res 1
+rab_step:       .res 1
 walk_step:      .res 1
 walk_len:       .res 1
 walk_base:      .res 1

@@ -24,14 +24,12 @@ zone_nm2:
         .byte "TOP RIDGE"
 st_start:
         .byte "START"
-st_tunnel:
-        .byte "TUNNEL"
+st_tunnel = tun_title
 st_game:
         .byte "GAME"
 st_test:
         .byte "TEST"
-st_lesson:
-        .byte "LESSON "
+st_lesson = lesson_title
 st_play:
         .byte " RETURN=PLAY"
 st_quit:
@@ -540,6 +538,11 @@ trav_frame:
         sta SCREEN + $03F9
         rts
 
+.segment "RODATA"
+rab_hop_dy: ; +1, -2, -4, 0
+        .byte 1, $fe, $fc, 0
+.segment "CODE"
+
 ; rab_frame: A is a rabbit frame, 0..3. Sprite 1 is the outline (hires,
 ; drawn in front); sprite 3 is the body (multicolor).
 rab_frame:
@@ -612,6 +615,13 @@ place_trav_cell:
         bne @y
         sec
         sbc #TRAV_UP
+        ldx walk_on
+        beq @y
+        sta tmp
+        ldx rab_step
+        lda rab_hop_dy, x
+        clc
+        adc tmp
 @y:     sta $d003               ; sprite 1 y
         sta tmp
         lda screen_id
@@ -897,7 +907,11 @@ unwind:
 ; The route index and length come from the source node's record.
 begin_edge:
         ldx path_i
-        lda path_nodes,x
+        cpx #0
+        bne @nors
+        lda #0
+        sta rab_step
+@nors:  lda path_nodes,x
         sta walk_dest
         ldx map_node
         jsr node_addr
@@ -940,7 +954,14 @@ poll_walk:
         lda screen_id
         cmp #SCR_MAP
         bne @out
-        lda frames
+        lda dbg_hop
+        beq @timed
+        cmp #2              ; 2, hold
+        beq @out
+        lda #2
+        sta dbg_hop
+        jmp one_step
+@timed: lda frames
         sec
         sbc walk_mark
         cmp #WALK_EVERY
@@ -968,12 +989,19 @@ one_step:
         sta walk_on
         lda #RAB_IDLE
         jsr rab_frame
+        jsr place_trav_cell
         jmp map_status
 @move:  jsr route_cell
         jsr place_trav_cell
-        lda #RAB_IDLE
+        lda rab_step
         jsr rab_frame
-        inc walk_step
+        inc rab_step
+        lda rab_step
+        cmp #RAB_FRAMES
+        bcc @wrap
+        lda #0
+        sta rab_step
+@wrap:  inc walk_step
         rts
 
 ; route_cell: draw_col / draw_row from the current route pair.
