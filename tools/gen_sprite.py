@@ -131,6 +131,14 @@ def main():
     flop = os.path.join(os.path.dirname(OUT), "floppy.bin")
     with open(flop, "wb") as fh:
         fh.write(pack(FLOPPY))
+    # Rabbit: body frames (multicolor) in slots 4-7, then the outline
+    # frames (hires) in slots 8-11, all in crouch, push, air, land order.
+    rab = os.path.join(os.path.dirname(OUT), "rabbit.bin")
+    with open(rab, "wb") as fh:
+        for frame in gen_mapart.RABBIT_BODY:
+            fh.write(pack_mc(frame))
+        for frame in gen_mapart.RABBIT_LINE:
+            fh.write(pack(frame))
     write_png(FLOPPY, os.path.join(ROOT, "build", "shots", "floppy.png"))
 
 

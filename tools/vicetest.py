@@ -1043,6 +1043,7 @@ def check_meteor(disk, lab, c, by_name, check):
         check("meteor_back_hint", back == b"SHIFT+B = BACK", repr(back))
         cannon_x = slot["col"] * 8 + c["SPRITE_X0"]
         cannon_y = c["MET_CANNON"] * 8 + c["SPRITE_Y0"]
+        cannon_sp = mon.peek(c["SCREEN"] + 0x3F9)[0]
         check("meteor_cannon",
               mon.peek(0xD002)[0] == (cannon_x & 255)
               and mon.peek(0xD003)[0] == (cannon_y & 255)
@@ -1050,9 +1051,18 @@ def check_meteor(disk, lab, c, by_name, check):
               and vic_color(mon, 0xD028) == c["COL_TRAV"]
               and (mon.peek(0xD015)[0] & 2) == 2,
               "sprite %d,%d want %d,%d d015=%02x d028=%02x" % (
-                  mon.peek(0xD002)[0], mon.peek(0xD003)[0],
-                  cannon_x & 255, cannon_y & 255,
-                  mon.peek(0xD015)[0], mon.peek(0xD028)[0]))
+                   mon.peek(0xD002)[0], mon.peek(0xD003)[0],
+                   cannon_x & 255, cannon_y & 255,
+                   mon.peek(0xD015)[0], mon.peek(0xD028)[0]))
+        check("rab_meteor",
+              (mon.peek(0xD015)[0] & 8) == 0
+              and cannon_sp in (1, 2)
+              and (mon.peek(0xD01C)[0] & 2) == 0
+              and vic_color(mon, 0xD028) == c["COL_TRAV"],
+              "d015=%02x d01c=%02x line_ptr=%d d028=%d (want spr3 off, "
+              "cannon slot 1/2, hires, COL_TRAV)" % (
+                  mon.peek(0xD015)[0], mon.peek(0xD01C)[0], cannon_sp,
+                  vic_color(mon, 0xD028)))
 
         row0 = slot["row"]
         col0 = slot["col"]
@@ -3378,6 +3388,8 @@ def main():
         zone_name = peek_chars(mon, cell_addr(c, 0, name_col), len(z1["name"]))
         sx = mon.peek(0xD002)[0]
         sy = mon.peek(0xD003)[0]
+        s3x = mon.peek(0xD006)[0]
+        s3y = mon.peek(0xD007)[0]
         sh = mon.peek(0xD010)[0]
         want_x, want_y, want_hi = trav_pos(c, start)
         d018 = mon.peek(0xD018)[0]
@@ -3388,20 +3400,51 @@ def main():
               and zone_name == z1["name"].encode()
               and mon.peek(lab["map_node"])[0] == z1["start"]
               and (mon.peek(0xD015)[0] & 2) == 2
+              and (mon.peek(0xD015)[0] & 8) == 8
               and sx == want_x and sy == want_y and (sh & 2) == want_hi
+              and s3x == want_x and s3y == want_y and (sh & 8) == (want_hi << 2)
               and (d018 & 0xFE) == c["MAP_D018"]
               and chr1 == z1["charset"]
-              and (mon.peek(0xD01C)[0] & 2) == 2
-              and vic_color(mon, 0xD025) == c["SPR_MC1"]
-              and vic_color(mon, 0xD026) == c["SPR_MC2"]
-              and vic_color(mon, 0xD028) == c["COL_TRAV_MAP"],
-              "id=%d bg=%d %r node=%d sprite %d,%d hi=%02x d018=%02x "
-              "mc=%02x colours %d %d %d chr=%s" % (
-                  mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021),
-                  zone_name, mon.peek(lab["map_node"])[0], sx, sy, sh, d018,
-                  mon.peek(0xD01C)[0], vic_color(mon, 0xD025),
-                   vic_color(mon, 0xD026), vic_color(mon, 0xD028),
-                   chr1 == z1["charset"]))
+              and (mon.peek(0xD01C)[0] & 8) == 8
+              and (mon.peek(0xD01C)[0] & 2) == 0
+              and vic_color(mon, 0xD025) == c["RAB_MC1"]
+              and vic_color(mon, 0xD026) == c["RAB_MC2"]
+              and vic_color(mon, 0xD028) == c["RAB_LINE_COL"]
+              and vic_color(mon, 0xD02A) == c["RAB_BODY_COL"],
+              "id=%d bg=%d %r node=%d sprite %d,%d hi=%02x body %d,%d "
+              "d018=%02x mc=%02x colours %d %d %d %d chr=%s" % (
+                   mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021),
+                   zone_name, mon.peek(lab["map_node"])[0], sx, sy, sh,
+                   s3x, s3y, d018, mon.peek(0xD01C)[0],
+                   vic_color(mon, 0xD025), vic_color(mon, 0xD026),
+                   vic_color(mon, 0xD028), vic_color(mon, 0xD02A),
+                    chr1 == z1["charset"]))
+        sp1 = mon.peek(c["SCREEN"] + 0x3F9)[0]
+        sp3 = mon.peek(c["SCREEN"] + 0x3FB)[0]
+        rabbit_bin = open(
+            os.path.join(ROOT, "src", "gen", "rabbit.bin"), "rb").read(512)
+        rab_mem = bytes(mon.peek(c["RAB_DATA"], 512))
+        check("rab_stand",
+              (mon.peek(0xD015)[0] & 2) == 2 and (mon.peek(0xD015)[0] & 8) == 8
+              and sx == s3x and sy == s3y
+              and (sh & 2) == want_hi and (sh & 8) == (want_hi << 2)
+              and (mon.peek(0xD01C)[0] & 2) == 0
+              and (mon.peek(0xD01C)[0] & 8) == 8
+              and vic_color(mon, 0xD028) == c["RAB_LINE_COL"]
+              and vic_color(mon, 0xD025) == c["RAB_MC1"]
+              and vic_color(mon, 0xD026) == c["RAB_MC2"]
+              and vic_color(mon, 0xD02A) == c["RAB_BODY_COL"]
+              and sp1 == c["RAB_LINE_SLOT0"] + c["RAB_IDLE"]
+              and sp3 == c["RAB_BODY_SLOT0"] + c["RAB_IDLE"]
+              and rab_mem == rabbit_bin,
+              "sp1=%d sp3=%d want %d %d sx=%d s3x=%d sy=%d s3y=%d sh=%02x "
+              "d015=%02x d01c=%02x cols %d %d %d %d bin=%s" % (
+                  sp1, sp3, c["RAB_LINE_SLOT0"] + c["RAB_IDLE"],
+                  c["RAB_BODY_SLOT0"] + c["RAB_IDLE"], sx, s3x, sy, s3y, sh,
+                  mon.peek(0xD015)[0], mon.peek(0xD01C)[0],
+                  vic_color(mon, 0xD028), vic_color(mon, 0xD025),
+                  vic_color(mon, 0xD026), vic_color(mon, 0xD02A),
+                  rab_mem == rabbit_bin))
         bar = bytes(mon.peek(cell_addr(c, 24, 2), 5))
         blank_bar = bytes(mon.peek(cell_addr(c, 23, 1), 8))
         check("map_back_hint", bar == b"START" and blank_bar == b" " * 8,

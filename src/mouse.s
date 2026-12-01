@@ -337,6 +337,41 @@ copy_flop:
         iny
         dex
         bne @b
+        jmp copy_rabbit
+
+; copy_rabbit: the eight frames, 512 bytes, into slots 4-11. The body is
+; first (slots 4-7, multicolor), then the outline (slots 8-11, hires).
+; The map turns sprite 3 on later; the meteor cannon never uses these.
+copy_rabbit:
+        lda #<rabbit_bin
+        sta ptr
+        lda #>rabbit_bin
+        sta ptr + 1
+        lda #<RAB_DATA
+        sta cptr
+        lda #>RAB_DATA
+        sta cptr + 1
+        ldx #8
+@fr:    ldy #0
+@b:     lda (ptr),y
+        sta (cptr),y
+        iny
+        cpy #64
+        bne @b
+        lda ptr
+        clc
+        adc #64
+        sta ptr
+        bcc @np
+        inc ptr + 1
+@np:    lda cptr
+        clc
+        adc #64
+        sta cptr
+        bcc @nc
+        inc cptr + 1
+@nc:    dex
+        bne @fr
         rts
 
 init_pointer:

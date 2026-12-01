@@ -391,6 +391,21 @@ COL_STAR        = 7
 COL_PASSED      = 14
 STAR_CH         = 16
 
+; Rabbit traveller. The body is the multicolor sprite (RAB_BODY_SPR) and
+; the outline is a hires sprite drawn in front of it at the same x and y.
+; Frames, in hop order: 0 crouch, 1 push, 2 air, 3 land. Idle is land.
+; Body images are copied to RAB_DATA (slots 4-7); the outline to +$100.
+RAB_DATA        = $8100
+RAB_BODY_SLOT0  = 4
+RAB_LINE_SLOT0  = 8
+RAB_FRAMES      = 4
+RAB_IDLE        = 3
+RAB_BODY_SPR    = 3
+RAB_MC1         = 10
+RAB_MC2         = 1
+RAB_BODY_COL    = 8
+RAB_LINE_COL    = 0
+
 ; Lesson picture title is the 11 cells of "TYPING SAGA".
 LESSON_TITLE_LEN = 11
 SOON_ROW        = 10

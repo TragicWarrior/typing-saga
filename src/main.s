@@ -231,5 +231,7 @@ traveller_bin:
         .incbin "src/gen/traveller.bin"
 floppy_bin:
         .incbin "src/gen/floppy.bin"
+rabbit_bin:
+        .incbin "src/gen/rabbit.bin"
 
 .include "gen/keys.inc"
