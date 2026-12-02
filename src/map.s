@@ -24,14 +24,12 @@ zone_nm2:
         .byte "TOP RIDGE"
 st_start:
         .byte "START"
-st_tunnel:
-        .byte "TUNNEL"
+st_tunnel = tun_title
 st_game:
         .byte "GAME"
 st_test:
         .byte "TEST"
-st_lesson:
-        .byte "LESSON "
+st_lesson = lesson_title
 st_play:
         .byte " RETURN=PLAY"
 st_quit:
@@ -187,27 +185,31 @@ show_map:
         jsr screen_on
         jmp flush_queue
 
-; map_font_on: screen $8400, font $A000, multicolor traveller.
+; map_font_on: screen $8400, font $A000. Sprite 1 is the rabbit outline
+; (hires, black); sprite 3 is the rabbit body (multicolor, orange).
 map_font_on:
         lda #MAP_D018
         sta $d018
-        lda $d01c
-        ora #(1 << 1)           ; 2, sprite 1 multicolor
-        sta $d01c
-        lda #SPR_MC1
-        sta $d025
-        lda #SPR_MC2
-        sta $d026
-        lda #COL_TRAV_MAP
+        lda #RAB_LINE_COL
         sta $d028
+        lda $d01c
+        ora #(1 << 3)           ; 8, sprite 3 multicolor
+        sta $d01c
+        lda #RAB_MC1
+        sta $d025
+        lda #RAB_MC2
+        sta $d026
+        lda #RAB_BODY_COL
+        sta $d02a
         rts
 
-; map_font_off: the main font, and sprite 1 hires for the cannon.
+; map_font_off: the main font. Clear sprite 3's multicolor bit and give
+; sprite 1 back the cannon's hires colour. Sprite 1 is always hires now.
 map_font_off:
         lda #D018_VALUE
         sta $d018
         lda $d01c
-        and #$fd                ; clear (1 << 1)
+        and #$f7                ; clear (1 << 3), sprite 3 multicolor
         sta $d01c
         lda #COL_TRAV
         sta $d028
@@ -498,24 +500,31 @@ stand_at_node:
         ldy #NODE_ROW
         lda (ptr),y
         sta draw_row
-        lda #0
-        sta walk_frame
-        jsr trav_frame
+        lda #RAB_IDLE
+        jsr rab_frame
         jmp place_trav_cell
 
-; trav_on / trav_off: sprite 1. Sprite 0, the pointer, stays as it was.
+; trav_on / trav_off: sprite 1, and sprite 3 too on the map (the rabbit
+; body). Off the map sprite 3 is always off. Sprite 0, the pointer,
+; stays as it was.
 trav_on:
         sei
         lda $d015
         ora #(1 << 1)           ; 2, sprite 1
         sta $d015
-        cli
+        lda screen_id
+        cmp #SCR_MAP
+        bne @norab
+        lda $d015
+        ora #(1 << 3)           ; 8, sprite 3
+        sta $d015
+@norab: cli
         rts
 
 trav_off:
         sei
         lda $d015
-        and #$fd                ; clear (1 << 1), sprite 1
+        and #$f5                ; clear (1 << 1) and (1 << 3)
         sta $d015
         cli
         rts
@@ -527,6 +536,29 @@ trav_frame:
         clc
         adc #TRAV_SLOT
         sta SCREEN + $03F9
+        rts
+
+.segment "RODATA"
+rab_along:
+        .byte 0,2,4,6,8,8,8,8,10,12,14,16
+rab_dy:
+        .byte 0,$fa,$f8,$fa,0,0,0,0,$fa,$f8,$fa,0
+rab_hop_frame:
+        .byte 0,1,2,1,3,3,3,0,1,2,1,3
+.segment "CODE"
+
+; rab_frame: A is a rabbit frame, 0..3. Sprite 1 is the outline (hires,
+; drawn in front); sprite 3 is the body (multicolor).
+rab_frame:
+        sta tmp
+        lda #RAB_LINE_SLOT0
+        clc
+        adc tmp
+        sta SCREEN + $03F9
+        lda #RAB_BODY_SLOT0
+        clc
+        adc tmp
+        sta SCREEN + $03FB
         rts
 
 ; place_trav_cell: draw_col and draw_row are the cell. Sprite x is
@@ -559,18 +591,50 @@ place_trav_cell:
         bcc @placed
         inc ptr + 1
 @placed:
+        ldx walk_on
+        beq @xoff_done
+        lda rab_xsgn
+        beq @xoff_done
+        ldx rab_step
+        lda rab_along, x
+        sta tmp
+        lda rab_xsgn
+        bmi @xoff_neg
+        lda ptr
+        clc
+        adc tmp
+        sta ptr
+        lda ptr + 1
+        adc #0
+        sta ptr + 1
+        jmp @xoff_done
+@xoff_neg:
+        lda ptr
+        sec
+        sbc tmp
+        sta ptr
+        lda ptr + 1
+        sbc #0
+        sta ptr + 1
+@xoff_done:
         sei
         lda ptr
-        sta $d002
+        sta $d002               ; sprite 1 x
         lda ptr + 1
-        beq @clr
+        bne @xhi
         lda $d010
-        ora #(1 << 1)           ; 2, sprite 1 X bit 8
-        bne @st
-@clr:   lda $d010
-        and #$fd                ; clear (1 << 1)
-@st:    sta $d010
-        lda draw_row
+        and #$f5                ; clear (1 << 1) and (1 << 3)
+        sta $d010
+        jmp @xdone
+@xhi:   lda $d010
+        ora #2 + 8              ; set (1 << 1) and (1 << 3), X bit 8
+        sta $d010
+@xdone: lda screen_id
+        cmp #SCR_MAP
+        bne @no3x
+        lda ptr
+        sta $d006               ; sprite 3 x
+@no3x:  lda draw_row
         asl
         asl
         asl
@@ -581,8 +645,36 @@ place_trav_cell:
         bne @y
         sec
         sbc #TRAV_UP
-@y:     sta $d003
-        cli
+        ldx walk_on
+        beq @y
+        sta tmp
+        ldx rab_step
+        lda rab_along, x
+        sta cptr
+        lda rab_ysgn
+        beq @ydy
+        bmi @yneg
+        lda cptr
+        clc
+        adc tmp
+        sta tmp
+        jmp @ydy
+@yneg:  lda tmp
+        sec
+        sbc cptr
+        sta tmp
+@ydy:   ldx rab_step
+        lda rab_dy, x
+        clc
+        adc tmp
+@y:     sta $d003               ; sprite 1 y
+        sta tmp
+        lda screen_id
+        cmp #SCR_MAP
+        bne @no3y
+        lda tmp
+        sta $d007               ; sprite 3 y
+@no3y:  cli
         rts
 
 ; map_event: cursor picks a neighbour, Return enters, click walks.
@@ -859,6 +951,8 @@ unwind:
 ; begin_edge: walk map_node toward path_nodes[path_i].
 ; The route index and length come from the source node's record.
 begin_edge:
+        lda #0
+        sta rab_step
         ldx path_i
         lda path_nodes,x
         sta walk_dest
@@ -903,7 +997,14 @@ poll_walk:
         lda screen_id
         cmp #SCR_MAP
         bne @out
-        lda frames
+        lda dbg_hop
+        beq @timed
+        cmp #2              ; 2, hold
+        beq @out
+        lda #2
+        sta dbg_hop
+        jmp one_step
+@timed: lda frames
         sec
         sbc walk_mark
         cmp #WALK_EVERY
@@ -929,16 +1030,95 @@ one_step:
         jmp begin_edge
 @stop:  lda #0
         sta walk_on
-        sta walk_frame
-        jsr trav_frame
-        jmp map_status
-@move:  jsr route_cell
+        lda #RAB_IDLE
+        jsr rab_frame
         jsr place_trav_cell
-        lda walk_frame
-        eor #(1 << 0)           ; 1, the other frame
-        sta walk_frame
-        jsr trav_frame
+        jmp map_status
+@move:  lda rab_step
+        beq @cont
+        jmp @place
+@cont:  lda walk_step
+        bne @arm_save
+        ldx map_node
+        jsr node_addr
+        ldy #NODE_COL
+        lda (ptr),y
+        sta draw_col
+        ldy #NODE_ROW
+        lda (ptr),y
+        sta draw_row
+@arm_save:
+        lda draw_col
+        sta cptr
+        lda draw_row
+        sta cptr + 1
+        jsr route_cell
+        lda draw_col
+        sec
+        sbc cptr
+        bpl @arm_xnz
+        lda #$ff
+        sta rab_xsgn
+        lda #1
+        sta rab_face
+        jmp @arm_y
+@arm_xnz:
+        bne @arm_xpos
+        lda #0
+        sta rab_xsgn
+        jmp @arm_y
+@arm_xpos:
+        lda #1
+        sta rab_xsgn
+        lda #0
+        sta rab_face
+@arm_y:
+        lda draw_row
+        sec
+        sbc cptr + 1
+        bpl @arm_ynz
+        lda #$ff
+        sta rab_ysgn
+        jmp @arm_restore
+@arm_ynz:
+        bne @arm_ypos
+        lda #0
+        sta rab_ysgn
+        jmp @arm_restore
+@arm_ypos:
+        lda #1
+        sta rab_ysgn
+@arm_restore:
+        lda cptr
+        sta draw_col
+        lda cptr + 1
+        sta draw_row
+@place:
+        jsr place_trav_cell
+        ldx rab_step
+        lda rab_hop_frame, x
+        jsr rab_frame
+        inc rab_step
+        lda rab_step
+        cmp #RAB_STEPS
+        bcc @done
+        jsr route_cell
+        lda #0
+        sta rab_step
         inc walk_step
+@done:  lda rab_face
+        cmp rab_loaded
+        beq @done_rts
+        sei
+        sta rab_loaded
+        lda rab_face
+        beq @rf_r
+        jsr rab_mirror
+        jmp @rf_end
+@rf_r:  jsr copy_rabbit
+@rf_end:
+        cli
+@done_rts:
         rts
 
 ; route_cell: draw_col / draw_row from the current route pair.

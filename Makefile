@@ -28,7 +28,7 @@ $(GEN):
 $(GEN)/font.bin: tools/gen_font.py tools/glyphs.py | $(GEN)
 	$(PYTHON) tools/gen_font.py
 
-$(GEN)/sprite.bin $(GEN)/traveller.bin $(GEN)/floppy.bin &: tools/gen_sprite.py tools/gen_mapart.py tools/glyphs.py | $(GEN)
+$(GEN)/sprite.bin $(GEN)/traveller.bin $(GEN)/floppy.bin $(GEN)/rabbit.bin &: tools/gen_sprite.py tools/gen_mapart.py tools/glyphs.py | $(GEN)
 	$(PYTHON) tools/gen_sprite.py
 
 $(GEN)/zone1.bin $(GEN)/zone2.bin $(GEN)/zone1.chr $(GEN)/zone2.chr $(GEN)/stops.inc &: tools/gen_map.py tools/gen_mapart.py tools/gen_lessons.py tools/glyphs.py tools/keys.py data/words.txt maps/zone1.txt maps/zone2.txt | $(GEN)
@@ -37,13 +37,16 @@ $(GEN)/zone1.bin $(GEN)/zone2.bin $(GEN)/zone1.chr $(GEN)/zone2.chr $(GEN)/stops
 $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc &: tools/gen_screen.py tools/keys.py tools/glyphs.py tools/consts.py $(SRC)/constants.inc | $(GEN)
 	$(PYTHON) tools/gen_screen.py
 
+$(GEN)/color_rle.inc: $(GEN)/color.bin tools/pack_color.py | $(GEN)
+	$(PYTHON) tools/pack_color.py
+
 $(GEN)/metwords.inc: tools/gen_words.py data/words.txt | $(GEN)
 	$(PYTHON) tools/gen_words.py
 
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/map.s $(SRC)/lesson.s $(SRC)/meteor.s $(SRC)/teacher.s $(SRC)/student.s $(SRC)/print.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/sprite.bin $(GEN)/traveller.bin $(GEN)/floppy.bin $(GEN)/screen.bin $(GEN)/color.bin $(GEN)/keys.inc $(GEN)/metwords.inc $(GEN)/stops.inc | $(BUILD)
+$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/map.s $(SRC)/lesson.s $(SRC)/meteor.s $(SRC)/teacher.s $(SRC)/student.s $(SRC)/print.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/sprite.bin $(GEN)/traveller.bin $(GEN)/floppy.bin $(GEN)/rabbit.bin $(GEN)/screen.bin $(GEN)/color_rle.inc $(GEN)/keys.inc $(GEN)/metwords.inc $(GEN)/stops.inc | $(BUILD)
 	$(CA65) --cpu 6502 -g -I $(SRC) -o $@ $(SRC)/main.s
 
 $(BUILD)/zone1.o: $(SRC)/zone.s $(SRC)/constants.inc $(GEN)/zone1.bin map.cfg | $(BUILD)

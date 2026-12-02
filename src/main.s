@@ -54,6 +54,7 @@ dbg_mbtn:       .res 1
 dbg_potx:       .res 1          ; raw pot byte, noise bit included
 dbg_poty:       .res 1
 dbg_psync:      .res 1          ; non-zero: capture pots, do not move
+dbg_hop:        .res 1          ; 0 timed, 1 one step, 2 hold
 screen_id:      .res 1
 menu_sel:       .res 1
 menu_count:     .res 1
@@ -81,6 +82,11 @@ map_node:       .res 1
 zone_loaded:    .res 1
 walk_on:        .res 1
 walk_frame:     .res 1
+rab_step:       .res 1
+rab_xsgn:       .res 1          ; -1 / 0 / +1, pixels per along unit, x
+rab_ysgn:       .res 1          ; -1 / 0 / +1, pixels per along unit, y
+rab_face:       .res 1          ; 0 right, 1 left
+rab_loaded:     .res 1          ; face the sprite data currently shows
 walk_step:      .res 1
 walk_len:       .res 1
 walk_base:      .res 1
@@ -223,13 +229,15 @@ font_bin:
         .incbin "src/gen/font.bin"
 screen_bin:
         .incbin "src/gen/screen.bin"
-color_bin:
-        .incbin "src/gen/color.bin"
+color_rle:
+        .include "gen/color_rle.inc"
 sprite_bin:
         .incbin "src/gen/sprite.bin"
 traveller_bin:
         .incbin "src/gen/traveller.bin"
 floppy_bin:
         .incbin "src/gen/floppy.bin"
+rabbit_bin:
+        .incbin "src/gen/rabbit.bin"
 
 .include "gen/keys.inc"

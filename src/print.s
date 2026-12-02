@@ -24,7 +24,7 @@ rpt_name:       .byte "NAME "
 rpt_session:    .byte "SESSION "
 rpt_layout:     .byte "LAYOUT "
 lay_pc:         .byte "Mimic PC layout"
-lay_c64:        .byte "Use C64 layout"
+lay_c64 = ui_c64
 rpt_net:        .byte " WPM "
 rpt_acc:        .byte " ACC "
 rpt_best:       .byte "BEST "
