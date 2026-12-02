@@ -3641,6 +3641,53 @@ def main():
             check("rab_hop",
                   not errors,
                   "; ".join(errors[:6]) if errors else "ok 49 substeps")
+            # Leftward hop: walk back from n2 to lesson_i.
+            lkey, lshift = edge_key(z1, n2, lesson_i)
+            base_x_l, base_y_l, _ = trav_pos(c, z1["nodes"][n2])
+            old_prog2 = mon.peek(lab["prog_passed"])[0]
+            mon.poke_many([
+                (lab["prog_passed"], 1),
+                (lab["dbg_hop"], 2),
+                (lab["map_node"], n2),
+                (lab["prog_node"], n2),
+            ])
+            tap(mon, lab, by_name[lkey], shift=lshift)
+            lerrs = []
+            for i in range(12):
+                step_once()
+                f = frame()
+                x = x9()
+                y = mon.peek(0xD003)[0]
+                exp_x = (base_x_l - rab_along[i]) & 0x1FF
+                exp_y = (base_y_l + rab_dy[i]) & 0xFF
+                if f != rab_frames[i]:
+                    lerrs.append("i=%d frame=%d want %d" % (i, f, rab_frames[i]))
+                if x != exp_x:
+                    lerrs.append("i=%d x=%d want %d" % (i, x, exp_x))
+                if y != exp_y:
+                    lerrs.append("i=%d y=%d want %d" % (i, y, exp_y))
+            for _ in range(36):
+                step_once()
+            step_once()
+            lstop_frame = frame()
+            lstop_node = mon.peek(lab["map_node"])[0]
+            lstop_y = mon.peek(0xD003)[0]
+            exp_lstop_y = trav_pos(c, z1["nodes"][lesson_i])[1]
+            if lstop_frame != c["RAB_IDLE"]:
+                lerrs.append("stop frame=%d want %d" % (lstop_frame, c["RAB_IDLE"]))
+            if lstop_node != lesson_i:
+                lerrs.append("stop node=%d want %d" % (lstop_node, lesson_i))
+            if lstop_y != exp_lstop_y:
+                lerrs.append("stop y=%d want %d" % (lstop_y, exp_lstop_y))
+            mon.poke_many([
+                (lab["dbg_hop"], 0),
+                (lab["prog_passed"], old_prog2),
+                (lab["map_node"], lesson_i),
+                (lab["prog_node"], lesson_i),
+            ])
+            check("rab_hop_left",
+                  not lerrs,
+                  "; ".join(lerrs[:6]) if lerrs else "ok 49 substeps left")
         # Lesson 1 counts as passed. Toward lesson 3 the traveller
         # stops on lesson 2. Return on locked lesson 3 stays on the map.
         passed_was = mon.peek(lab["prog_passed"])[0]

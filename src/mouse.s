@@ -374,6 +374,135 @@ copy_rabbit:
         bne @fr
         rts
 
+; rab_r2b: A in, A out. Swap the four 2-bit groups. Clobbers tmp, isave.
+rab_r2b:
+        sta tmp
+        lda tmp
+        and #$C0
+        lsr a
+        lsr a
+        lsr a
+        lsr a
+        lsr a
+        lsr a
+        sta isave
+        lda tmp
+        and #$30
+        lsr a
+        lsr a
+        lsr a
+        asl a
+        ora isave
+        sta isave
+        lda tmp
+        and #$0C
+        asl a
+        asl a
+        ora isave
+        sta isave
+        lda tmp
+        and #$03
+        asl a
+        asl a
+        asl a
+        asl a
+        asl a
+        asl a
+        ora isave
+        rts
+
+; rab_rb8: A in, A out. Reverse all eight bits. Clobbers tmp, Y.
+rab_rb8:
+        sta tmp
+        lda #0
+        ldy #8
+@rb:    lsr tmp
+        rol a
+        dey
+        bne @rb
+        rts
+
+; rab_mirror: rewrite RAB_DATA from rabbit.bin with each row mirrored.
+; Frames 0-3 (MC body): swap 2-bit groups per byte, reverse byte order per row.
+; Frames 4-7 (hires outline): reverse bits per byte, reverse byte order per row.
+rab_mirror:
+        lda #<rabbit_bin
+        sta ptr
+        lda #>rabbit_bin
+        sta ptr + 1
+        lda #<RAB_DATA
+        sta cptr
+        lda #>RAB_DATA
+        sta cptr + 1
+        ldx #8
+@rmfr:  lda #0
+        sta index
+        lda #0
+        sta iface
+@rmlp:  lda index
+        tay
+        lda (ptr),y
+        pha
+        txa
+        cmp #5
+        bcc @rmhr
+        pla
+        jsr rab_r2b
+        jmp @rmdn
+@rmhr:  pla
+        jsr rab_rb8
+@rmdn:  pha
+        lda iface
+        beq @rmw0
+        cmp #1
+        beq @rmw1
+        lda index
+        sec
+        sbc #2
+        tay
+        pla
+        sta (cptr),y
+        jmp @rmad
+@rmw0:  lda index
+        clc
+        adc #2
+        tay
+        pla
+        sta (cptr),y
+        jmp @rmad
+@rmw1:  lda index
+        tay
+        pla
+        sta (cptr),y
+@rmad:  inc index
+        inc iface
+        lda iface
+        cmp #3
+        bne @rmnw
+        lda #0
+        sta iface
+@rmnw:  lda index
+        cmp #63
+        bne @rmlp
+        ldy #63
+        lda (ptr),y
+        sta (cptr),y
+        clc
+        lda ptr
+        adc #64
+        sta ptr
+        bcc @rmnp
+        inc ptr + 1
+@rmnp:  clc
+        lda cptr
+        adc #64
+        sta cptr
+        bcc @rmnc
+        inc cptr + 1
+@rmnc:  dex
+        bne @rmfr
+        rts
+
 init_pointer:
         lda #<MOUSE_X0
         sta mouse_x

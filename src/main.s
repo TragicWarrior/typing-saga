@@ -85,6 +85,8 @@ walk_frame:     .res 1
 rab_step:       .res 1
 rab_xsgn:       .res 1          ; -1 / 0 / +1, pixels per along unit, x
 rab_ysgn:       .res 1          ; -1 / 0 / +1, pixels per along unit, y
+rab_face:       .res 1          ; 0 right, 1 left
+rab_loaded:     .res 1          ; face the sprite data currently shows
 walk_step:      .res 1
 walk_len:       .res 1
 walk_base:      .res 1

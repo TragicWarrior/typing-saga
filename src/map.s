@@ -1035,8 +1035,9 @@ one_step:
         jsr place_trav_cell
         jmp map_status
 @move:  lda rab_step
-        bne @place
-        lda walk_step
+        beq @cont
+        jmp @place
+@cont:  lda walk_step
         bne @arm_save
         ldx map_node
         jsr node_addr
@@ -1058,6 +1059,8 @@ one_step:
         bpl @arm_xnz
         lda #$ff
         sta rab_xsgn
+        lda #1
+        sta rab_face
         jmp @arm_y
 @arm_xnz:
         bne @arm_xpos
@@ -1067,6 +1070,8 @@ one_step:
 @arm_xpos:
         lda #1
         sta rab_xsgn
+        lda #0
+        sta rab_face
 @arm_y:
         lda draw_row
         sec
@@ -1101,7 +1106,20 @@ one_step:
         lda #0
         sta rab_step
         inc walk_step
-@done:  rts
+@done:  lda rab_face
+        cmp rab_loaded
+        beq @done_rts
+        sei
+        sta rab_loaded
+        lda rab_face
+        beq @rf_r
+        jsr rab_mirror
+        jmp @rf_end
+@rf_r:  jsr copy_rabbit
+@rf_end:
+        cli
+@done_rts:
+        rts
 
 ; route_cell: draw_col / draw_row from the current route pair.
 route_cell:
