@@ -8,4 +8,5 @@ src/gen/
 plans/
 tests/
 recordings/
+dbg/
 tools/__pycache__/

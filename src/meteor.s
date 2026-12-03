@@ -882,40 +882,47 @@ met_cell:
         rts
 
 ; met_cannon: rabbit hops across the cannon row to the active word.
-; Each 12-step arc slides 2 columns via rab_along. Faces the travel
-; direction. Snaps to the target column on a 1-column overshoot.
+; Stands on the first point. Hops two columns per arc when the point
+; changes. Lands on the point when an arc reaches or passes it.
 met_cannon:
         jsr met_active
         bcs @c
         jmp trav_off
-@c:    lda met_hop_col
+@c:    lda #MET_CANNON
+        sta draw_row
+        lda met_hop_col
         cmp clock_hi
         sta draw_col
-        lda #MET_CANNON
-        sta draw_row
         beq @idle
-        lda walk_on
+        lda met_hop_col
         bne @hop
         lda clock_hi
         sta met_hop_col
         sta draw_col
-@idle: lda #RAB_IDLE
+        jmp @idle
+@idle: lda #0
+        sta walk_on
+        lda #RAB_IDLE
         jsr rab_frame
         jsr place_trav_cell
         jmp trav_on
-@hop:  lda #1
+@hop:  lda walk_on
+        bne @cont
+        lda #1
         sta walk_on
+        lda #0
+        sta rab_step
         bcs @dl
         lda #1
         sta rab_xsgn
         lda #0
         sta rab_face
-        jmp @m
+        jmp @cont
 @dl:   lda #$ff
         sta rab_xsgn
         lda #1
         sta rab_face
-@m:    sei
+@cont: sei
         lda rab_face
         cmp rab_loaded
         beq @mf
@@ -926,15 +933,12 @@ met_cannon:
         lda rab_hop_frame, x
         jsr rab_frame
 @draw: jsr place_trav_cell
-        lda walk_on
-        beq @show
         inc rab_step
         lda rab_step
         cmp #RAB_STEPS
         bcc @show
         lda #0
         sta rab_step
-        sta walk_on
         lda rab_xsgn
         bmi @al
         lda met_hop_col
@@ -942,16 +946,24 @@ met_cannon:
         adc #2
         sta met_hop_col
         cmp clock_hi
-        bcs @land
+        bcc @show
+        lda clock_hi
+        sta met_hop_col
+        lda #0
+        sta walk_on
         jmp @show
 @al:   lda met_hop_col
         sec
         sbc #2
         sta met_hop_col
         cmp clock_hi
-        bcc @show
+        bcc @land
+        beq @land
+        jmp @show
 @land: lda clock_hi
         sta met_hop_col
+        lda #0
+        sta walk_on
 @show: jmp trav_on
 
 .segment "RODATA"
