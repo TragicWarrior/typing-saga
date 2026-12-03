@@ -12,10 +12,21 @@ meteor_open:
         jsr screen_off
         lda #0
         sta walk_on
+        sta rab_step
+        sta rab_ysgn
         jsr trav_off
         jsr map_font_off
-        ; Before the cannon is placed, so it does not inherit the map's
-        ; feet offset or the multicolor sprite mode.
+        lda #RAB_MC1
+        sta $d025
+        lda #RAB_MC2
+        sta $d026
+        lda #RAB_BODY_COL
+        sta $d02a
+        lda #RAB_LINE_COL
+        sta $d028
+        lda $d01c
+        ora #8
+        sta $d01c
         lda #SCR_GAME
         sta screen_id
         lda #0
@@ -53,8 +64,6 @@ meteor_open:
         sta MET_MARK
         lda #1
         sta MET_KIND
-        lda #SCR_GAME
-        sta screen_id
         jsr met_ready_prompt
         jsr screen_on
         jmp flush_queue
@@ -419,20 +428,17 @@ met_city_miss:
         ldy #W_POS
         lda (ptr),y
         clc
-        adc #W_TEXT
+        adc #1
+        sta (ptr),y
+        clc
+        adc #(W_TEXT - 1)
         tay
         lda (ptr),y
         pha
-        ldy #W_POS
-        lda (ptr),y
-        clc
-        adc #1
-        ldy #W_POS
-        sta (ptr),y
-        pla
         jsr find_key
         sta flash_key
         jsr note_error
+        pla
         pla
         tax
         dex
@@ -875,24 +881,78 @@ met_cell:
         sta cptr + 1
         rts
 
-; met_cannon: sprite 1 under the active word, or hidden when none falls.
+; met_cannon: rabbit hops across the cannon row to the active word.
+; Each 12-step arc slides 2 columns via rab_along. Faces the travel
+; direction. Snaps to the target column on a 1-column overshoot.
 met_cannon:
         jsr met_active
-        bcc @hide
-        jsr slot_ptr
-        ldy #W_COL
-        lda (ptr),y
+        bcs @c
+        jmp trav_off
+@c:    lda met_hop_col
+        cmp clock_hi
         sta draw_col
         lda #MET_CANNON
         sta draw_row
-        lda #0
-        sta walk_frame
-        jsr trav_frame
+        beq @idle
+        lda walk_on
+        bne @hop
+        lda clock_hi
+        sta met_hop_col
+        sta draw_col
+@idle: lda #RAB_IDLE
+        jsr rab_frame
         jsr place_trav_cell
-        lda #COL_TRAV
-        sta $d028
         jmp trav_on
-@hide:  jmp trav_off
+@hop:  lda #1
+        sta walk_on
+        bcs @dl
+        lda #1
+        sta rab_xsgn
+        lda #0
+        sta rab_face
+        jmp @m
+@dl:   lda #$ff
+        sta rab_xsgn
+        lda #1
+        sta rab_face
+@m:    sei
+        lda rab_face
+        cmp rab_loaded
+        beq @mf
+        sta rab_loaded
+        jsr rab_mirror
+@mf:   cli
+        ldx rab_step
+        lda rab_hop_frame, x
+        jsr rab_frame
+@draw: jsr place_trav_cell
+        lda walk_on
+        beq @show
+        inc rab_step
+        lda rab_step
+        cmp #RAB_STEPS
+        bcc @show
+        lda #0
+        sta rab_step
+        sta walk_on
+        lda rab_xsgn
+        bmi @al
+        lda met_hop_col
+        clc
+        adc #2
+        sta met_hop_col
+        cmp clock_hi
+        bcs @land
+        jmp @show
+@al:   lda met_hop_col
+        sec
+        sbc #2
+        sta met_hop_col
+        cmp clock_hi
+        bcc @show
+@land: lda clock_hi
+        sta met_hop_col
+@show: jmp trav_on
 
 .segment "RODATA"
 

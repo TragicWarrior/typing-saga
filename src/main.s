@@ -105,6 +105,8 @@ dbg_stars:      .res 1
 teach_loaded:   .res 1          ; TEACH module is resident at $A802
 teach_play:     .res 1          ; teacher is playing a lesson, not reviewing
 
+met_hop_col:    .res 1          ; meteor cannon rabbit column
+
 .segment "CODE"
 
 ; main: screen off, copy the pictures, then the IRQ, then the echo loop.
@@ -126,7 +128,10 @@ main:
         sta dbg_row
         jsr setup_vic
         jsr copy_font
-        jsr copy_sprite
+        ldx #MOD_SPRITE
+        jsr LOAD_MODULE
+        sei
+        jsr restore_vic
         jsr init_pointer
         lda #PROG_FILE_VER
         sta prog_ver
@@ -231,13 +236,5 @@ screen_bin:
         .incbin "src/gen/screen.bin"
 color_rle:
         .include "gen/color_rle.inc"
-sprite_bin:
-        .incbin "src/gen/sprite.bin"
-traveller_bin:
-        .incbin "src/gen/traveller.bin"
-floppy_bin:
-        .incbin "src/gen/floppy.bin"
-rabbit_bin:
-        .incbin "src/gen/rabbit.bin"
 
 .include "gen/keys.inc"

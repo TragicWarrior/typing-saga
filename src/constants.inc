@@ -320,6 +320,7 @@ MOD_ZONE2       = 2
 MOD_CHR1        = 3
 MOD_CHR2        = 4
 MOD_TEACH       = 5
+MOD_SPRITE      = 6
 
 ; Map screen: font at $A000. Every other screen stores D018_VALUE.
 MAP_D018        = $18
@@ -396,6 +397,7 @@ STAR_CH         = 16
 ; Frames, in hop order: 0 crouch, 1 push, 2 air, 3 land. Idle is land.
 ; Body images are copied to RAB_DATA (slots 4-7); the outline to +$100.
 RAB_DATA        = $8100
+RAB_SCRATCH     = $8300
 RAB_BODY_SLOT0  = 4
 RAB_LINE_SLOT0  = 8
 RAB_FRAMES      = 4

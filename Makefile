@@ -28,7 +28,7 @@ $(GEN):
 $(GEN)/font.bin: tools/gen_font.py tools/glyphs.py | $(GEN)
 	$(PYTHON) tools/gen_font.py
 
-$(GEN)/sprite.bin $(GEN)/traveller.bin $(GEN)/floppy.bin $(GEN)/rabbit.bin &: tools/gen_sprite.py tools/gen_mapart.py tools/glyphs.py | $(GEN)
+$(GEN)/sprite.bin $(GEN)/traveller.bin $(GEN)/floppy.bin $(GEN)/rabbit.bin $(GEN)/sprites.bin &: tools/gen_sprite.py tools/gen_mapart.py tools/glyphs.py | $(GEN)
 	$(PYTHON) tools/gen_sprite.py
 
 $(GEN)/zone1.bin $(GEN)/zone2.bin $(GEN)/zone1.chr $(GEN)/zone2.chr $(GEN)/stops.inc &: tools/gen_map.py tools/gen_mapart.py tools/gen_lessons.py tools/glyphs.py tools/keys.py data/words.txt maps/zone1.txt maps/zone2.txt | $(GEN)
@@ -46,7 +46,7 @@ $(GEN)/metwords.inc: tools/gen_words.py data/words.txt | $(GEN)
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/map.s $(SRC)/lesson.s $(SRC)/meteor.s $(SRC)/teacher.s $(SRC)/student.s $(SRC)/print.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/sprite.bin $(GEN)/traveller.bin $(GEN)/floppy.bin $(GEN)/rabbit.bin $(GEN)/screen.bin $(GEN)/color_rle.inc $(GEN)/keys.inc $(GEN)/metwords.inc $(GEN)/stops.inc | $(BUILD)
+$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/map.s $(SRC)/lesson.s $(SRC)/meteor.s $(SRC)/teacher.s $(SRC)/student.s $(SRC)/print.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/screen.bin $(GEN)/color_rle.inc $(GEN)/keys.inc $(GEN)/metwords.inc $(GEN)/stops.inc | $(BUILD)
 	$(CA65) --cpu 6502 -g -I $(SRC) -o $@ $(SRC)/main.s
 
 $(BUILD)/zone1.o: $(SRC)/zone.s $(SRC)/constants.inc $(GEN)/zone1.bin map.cfg | $(BUILD)
@@ -65,6 +65,15 @@ $(BUILD)/zone1.exo: $(BUILD)/zone1.prg
 	$(EXOMIZER) mem -q $< -o $@
 
 $(BUILD)/zone2.exo: $(BUILD)/zone2.prg
+	$(EXOMIZER) mem -q $< -o $@
+
+$(BUILD)/sprites.o: $(SRC)/sprites.s $(GEN)/sprites.bin sprites.cfg | $(BUILD)
+	$(CA65) --cpu 6502 -g -I $(SRC) -o $@ $(SRC)/sprites.s
+
+$(BUILD)/sprites.prg: $(BUILD)/sprites.o sprites.cfg
+	$(LD65) -C sprites.cfg -o $@ $<
+
+$(BUILD)/sprites.exo: $(BUILD)/sprites.prg
 	$(EXOMIZER) mem -q $< -o $@
 
 $(BUILD)/chr1.o: $(SRC)/charset.s $(SRC)/constants.inc $(GEN)/zone1.chr chr.cfg | $(BUILD)
@@ -115,7 +124,7 @@ $(BUILD)/boot.o: $(SRC)/boot.s $(SRC)/constants.inc $(BUILD)/loader.bin | $(BUIL
 $(BUILD)/boot.prg: $(BUILD)/boot.o boot.cfg
 	$(LD65) -C boot.cfg -o $@ -m $(BUILD)/boot.map -Ln $(BUILD)/boot.lbl $<
 
-$(BUILD)/typingsaga.d64: $(BUILD)/boot.prg $(BUILD)/main.exo $(BUILD)/zone1.exo $(BUILD)/zone2.exo $(BUILD)/chr1.exo $(BUILD)/chr2.exo $(BUILD)/teach.exo
+$(BUILD)/typingsaga.d64: $(BUILD)/boot.prg $(BUILD)/main.exo $(BUILD)/zone1.exo $(BUILD)/zone2.exo $(BUILD)/chr1.exo $(BUILD)/chr2.exo $(BUILD)/teach.exo $(BUILD)/sprites.exo
 	rm -f $@
 	$(C1541) -format "typing saga,ts" d64 $@ \
 	  -write $(BUILD)/boot.prg "typing saga" \
@@ -124,7 +133,8 @@ $(BUILD)/typingsaga.d64: $(BUILD)/boot.prg $(BUILD)/main.exo $(BUILD)/zone1.exo 
 	  -write $(BUILD)/zone2.exo "zone2" \
 	  -write $(BUILD)/chr1.exo "z1chr" \
 	  -write $(BUILD)/chr2.exo "z2chr" \
-	  -write $(BUILD)/teach.exo "teach" >/dev/null
+	  -write $(BUILD)/teach.exo "teach" \
+	  -write $(BUILD)/sprites.exo "sprit" >/dev/null
 
 run: $(BUILD)/typingsaga.d64
 	./play.sh

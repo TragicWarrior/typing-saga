@@ -1048,21 +1048,23 @@ def check_meteor(disk, lab, c, by_name, check):
               mon.peek(0xD002)[0] == (cannon_x & 255)
               and mon.peek(0xD003)[0] == (cannon_y & 255)
               and (mon.peek(0xD010)[0] & 2) == (2 if cannon_x >= 256 else 0)
-              and vic_color(mon, 0xD028) == c["COL_TRAV"]
+              and vic_color(mon, 0xD028) == c["RAB_LINE_COL"]
               and (mon.peek(0xD015)[0] & 2) == 2,
               "sprite %d,%d want %d,%d d015=%02x d028=%02x" % (
-                   mon.peek(0xD002)[0], mon.peek(0xD003)[0],
-                   cannon_x & 255, cannon_y & 255,
-                   mon.peek(0xD015)[0], mon.peek(0xD028)[0]))
+                    mon.peek(0xD002)[0], mon.peek(0xD003)[0],
+                    cannon_x & 255, cannon_y & 255,
+                    mon.peek(0xD015)[0], mon.peek(0xD028)[0]))
         check("rab_meteor",
-              (mon.peek(0xD015)[0] & 8) == 0
-              and cannon_sp in (1, 2)
+              (mon.peek(0xD015)[0] & 8) == 8
+              and cannon_sp in range(c["RAB_LINE_SLOT0"],
+                                     c["RAB_LINE_SLOT0"] + 4)
               and (mon.peek(0xD01C)[0] & 2) == 0
-              and vic_color(mon, 0xD028) == c["COL_TRAV"],
-              "d015=%02x d01c=%02x line_ptr=%d d028=%d (want spr3 off, "
-              "cannon slot 1/2, hires, COL_TRAV)" % (
+              and vic_color(mon, 0xD028) == c["RAB_LINE_COL"],
+              "d015=%02x d01c=%02x line_ptr=%d d028=%d (want spr3 on, "
+              "cannon slot %d-%d, hires, RAB_LINE_COL)" % (
                   mon.peek(0xD015)[0], mon.peek(0xD01C)[0], cannon_sp,
-                  vic_color(mon, 0xD028)))
+                  vic_color(mon, 0xD028),
+                  c["RAB_LINE_SLOT0"], c["RAB_LINE_SLOT0"] + 3))
 
         row0 = slot["row"]
         col0 = slot["col"]
