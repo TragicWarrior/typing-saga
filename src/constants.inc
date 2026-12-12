@@ -398,6 +398,10 @@ STAR_CH         = 16
 ; Body images are copied to RAB_DATA (slots 4-7); the outline to +$100.
 RAB_DATA        = $8100
 RAB_SCRATCH     = $8300
+RAB_PARK_BODY   = $8340
+RAB_PARK_LINE   = $8380
+RAB_PARK_BODY_C = 13
+RAB_PARK_LINE_C = 14
 RAB_BODY_SLOT0  = 4
 RAB_LINE_SLOT0  = 8
 RAB_FRAMES      = 4

@@ -335,7 +335,46 @@ rab_rb8:
 ; Frames 0-3 (MC body): swap 2-bit groups per byte.
 ; Frames 4-7 (hires outline): reverse bits per byte.
 ; Byte order within each row group is reversed.
+; The scratch stays at RAB_SCRATCH (one 64-byte hole under the screen).
+; The visible body and outline are parked in the gap while the rewrite runs.
+; Frame address = $8000 + pointer * 64.
 rab_mirror:
+        lda idown
+        sta iptr
+        lda icount
+        sta icptr
+        lda SCREEN + $03FB
+        sta idown
+        lda SCREEN + $03F9
+        sta icount
+        lda idown
+        jsr @fraddr
+        lda #<RAB_PARK_BODY
+        sta cptr
+        lda #>RAB_PARK_BODY
+        sta cptr + 1
+        ldy #0
+@pbc:   lda (ptr),y
+        sta (cptr),y
+        iny
+        cpy #64
+        bne @pbc
+        lda icount
+        jsr @fraddr
+        lda #<RAB_PARK_LINE
+        sta cptr
+        lda #>RAB_PARK_LINE
+        sta cptr + 1
+        ldy #0
+@plc:   lda (ptr),y
+        sta (cptr),y
+        iny
+        cpy #64
+        bne @plc
+        lda #RAB_PARK_BODY_C
+        sta SCREEN + $03FB
+        lda #RAB_PARK_LINE_C
+        sta SCREEN + $03F9
         lda #<RAB_DATA
         sta ptr
         lda #>RAB_DATA
@@ -355,14 +394,20 @@ rab_mirror:
         sta index
         lda #0
         sta iface
-        ldy #0
-@rmlp:  lda (cptr),y
+@rmlp:  lda index
+        cmp #63
+        beq @rm63
+        tay
+        lda (cptr),y
+        pha
         txa
         cmp #5
         bcc @rmhr
+        pla
         jsr rab_r2b
         jmp @rmdn
-@rmhr:  jsr rab_rb8
+@rmhr:  pla
+        jsr rab_rb8
 @rmdn:  pha
         lda iface
         beq @rmw0
@@ -390,26 +435,47 @@ rab_mirror:
         inc iface
         lda iface
         cmp #3
-        bne @rmnw
+        bne @rmlp
         lda #0
         sta iface
-@rmnw:  iny
-        cpy #64
-        bne @rmlp
+        jmp @rmlp
+@rm63:  lda #63
+        tay
+        lda (cptr),y
+        sta (ptr),y
         lda ptr
         clc
         adc #64
         sta ptr
         bcc @rmnp
         inc ptr + 1
-@rmnp:  lda cptr
-        clc
-        adc #64
-        sta cptr
-        bcc @rmnc
-        inc cptr + 1
-@rmnc:  dex
+@rmnp:  dex
         bne @rmfr
+        lda idown
+        sta SCREEN + $03FB
+        lda icount
+        sta SCREEN + $03F9
+        lda iptr
+        sta idown
+        lda icptr
+        sta icount
+        rts
+@fraddr:
+        tax
+        and #3
+        asl a
+        asl a
+        asl a
+        asl a
+        asl a
+        asl a
+        sta ptr
+        txa
+        lsr a
+        lsr a
+        clc
+        adc #$80
+        sta ptr + 1
         rts
 
 init_pointer:
