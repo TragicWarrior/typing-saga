@@ -281,98 +281,7 @@ place_sprite:
         sta $d001
         rts
 
-; copy_sprite / init_pointer: called once, before the IRQ is installed.
-copy_sprite:
-        lda #<sprite_bin
-        sta ptr
-        lda #>sprite_bin
-        sta ptr + 1
-        lda #<SPRITE_DATA
-        sta cptr
-        lda #>SPRITE_DATA
-        sta cptr + 1
-        ldy #0
-@b:     lda (ptr),y
-        sta (cptr),y
-        iny
-        cpy #64
-        bne @b
-        jmp copy_trav
 
-; copy_trav: both walk frames, 128 bytes, into the two slots after
-; the pointer. The map turns sprite 1 on later.
-copy_trav:
-        lda #<traveller_bin
-        sta ptr
-        lda #>traveller_bin
-        sta ptr + 1
-        lda #<TRAV_DATA
-        sta cptr
-        lda #>TRAV_DATA
-        sta cptr + 1
-        ldx #128
-        ldy #0
-@b:     lda (ptr),y
-        sta (cptr),y
-        iny
-        dex
-        bne @b
-        jmp copy_flop
-
-; copy_flop: the hires disk, 64 bytes, into sprite slot 3.
-; Sprite 2 stays off until a disk access.
-copy_flop:
-        lda #<floppy_bin
-        sta ptr
-        lda #>floppy_bin
-        sta ptr + 1
-        lda #<FLOP_DATA
-        sta cptr
-        lda #>FLOP_DATA
-        sta cptr + 1
-        ldx #64
-        ldy #0
-@b:     lda (ptr),y
-        sta (cptr),y
-        iny
-        dex
-        bne @b
-        jmp copy_rabbit
-
-; copy_rabbit: the eight frames, 512 bytes, into slots 4-11. The body is
-; first (slots 4-7, multicolor), then the outline (slots 8-11, hires).
-; The map turns sprite 3 on later; the meteor cannon never uses these.
-copy_rabbit:
-        lda #<rabbit_bin
-        sta ptr
-        lda #>rabbit_bin
-        sta ptr + 1
-        lda #<RAB_DATA
-        sta cptr
-        lda #>RAB_DATA
-        sta cptr + 1
-        ldx #8
-@fr:    ldy #0
-@b:     lda (ptr),y
-        sta (cptr),y
-        iny
-        cpy #64
-        bne @b
-        lda ptr
-        clc
-        adc #64
-        sta ptr
-        bcc @np
-        inc ptr + 1
-@np:    lda cptr
-        clc
-        adc #64
-        sta cptr
-        bcc @nc
-        inc cptr + 1
-@nc:    dex
-        bne @fr
-        rts
 
 ; rab_r2b: A in, A out. Swap the four 2-bit groups. Clobbers tmp, isave.
 rab_r2b:
@@ -422,26 +331,74 @@ rab_rb8:
         bne @rb
         rts
 
-; rab_mirror: rewrite RAB_DATA from rabbit.bin with each row mirrored.
-; Frames 0-3 (MC body): swap 2-bit groups per byte, reverse byte order per row.
-; Frames 4-7 (hires outline): reverse bits per byte, reverse byte order per row.
+; rab_mirror: mirror RAB_DATA in place. The flip is its own inverse.
+; Frames 0-3 (MC body): swap 2-bit groups per byte.
+; Frames 4-7 (hires outline): reverse bits per byte.
+; Byte order within each row group is reversed.
+; The scratch stays at RAB_SCRATCH (one 64-byte hole under the screen).
+; The visible body and outline are parked in the gap while the rewrite runs.
+; Frame address = $8000 + pointer * 64.
 rab_mirror:
-        lda #<rabbit_bin
-        sta ptr
-        lda #>rabbit_bin
-        sta ptr + 1
-        lda #<RAB_DATA
+        lda idown
+        sta iptr
+        lda icount
+        sta icptr
+        lda SCREEN + $03FB
+        sta idown
+        lda SCREEN + $03F9
+        sta icount
+        lda idown
+        jsr @fraddr
+        lda #<RAB_PARK_BODY
         sta cptr
+        lda #>RAB_PARK_BODY
+        sta cptr + 1
+        ldy #0
+@pbc:   lda (ptr),y
+        sta (cptr),y
+        iny
+        cpy #64
+        bne @pbc
+        lda icount
+        jsr @fraddr
+        lda #<RAB_PARK_LINE
+        sta cptr
+        lda #>RAB_PARK_LINE
+        sta cptr + 1
+        ldy #0
+@plc:   lda (ptr),y
+        sta (cptr),y
+        iny
+        cpy #64
+        bne @plc
+        lda #RAB_PARK_BODY_C
+        sta SCREEN + $03FB
+        lda #RAB_PARK_LINE_C
+        sta SCREEN + $03F9
+        lda #<RAB_DATA
+        sta ptr
         lda #>RAB_DATA
+        sta ptr + 1
+        lda #<RAB_SCRATCH
+        sta cptr
+        lda #>RAB_SCRATCH
         sta cptr + 1
         ldx #8
-@rmfr:  lda #0
+@rmfr:  ldy #0
+@rmc:   lda (ptr),y
+        sta (cptr),y
+        iny
+        cpy #64
+        bne @rmc
+        lda #0
         sta index
         lda #0
         sta iface
 @rmlp:  lda index
+        cmp #63
+        beq @rm63
         tay
-        lda (ptr),y
+        lda (cptr),y
         pha
         txa
         cmp #5
@@ -461,46 +418,64 @@ rab_mirror:
         sbc #2
         tay
         pla
-        sta (cptr),y
+        sta (ptr),y
         jmp @rmad
 @rmw0:  lda index
         clc
         adc #2
         tay
         pla
-        sta (cptr),y
+        sta (ptr),y
         jmp @rmad
 @rmw1:  lda index
         tay
         pla
-        sta (cptr),y
+        sta (ptr),y
 @rmad:  inc index
         inc iface
         lda iface
         cmp #3
-        bne @rmnw
+        bne @rmlp
         lda #0
         sta iface
-@rmnw:  lda index
-        cmp #63
-        bne @rmlp
-        ldy #63
-        lda (ptr),y
-        sta (cptr),y
-        clc
+        jmp @rmlp
+@rm63:  lda #63
+        tay
+        lda (cptr),y
+        sta (ptr),y
         lda ptr
+        clc
         adc #64
         sta ptr
         bcc @rmnp
         inc ptr + 1
-@rmnp:  clc
-        lda cptr
-        adc #64
-        sta cptr
-        bcc @rmnc
-        inc cptr + 1
-@rmnc:  dex
+@rmnp:  dex
         bne @rmfr
+        lda idown
+        sta SCREEN + $03FB
+        lda icount
+        sta SCREEN + $03F9
+        lda iptr
+        sta idown
+        lda icptr
+        sta icount
+        rts
+@fraddr:
+        tax
+        and #3
+        asl a
+        asl a
+        asl a
+        asl a
+        asl a
+        asl a
+        sta ptr
+        txa
+        lsr a
+        lsr a
+        clc
+        adc #$80
+        sta ptr + 1
         rts
 
 init_pointer:

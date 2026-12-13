@@ -122,23 +122,33 @@ def write_png(rows, path):
 
 def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    spr = pack(ROWS)
     with open(OUT, "wb") as fh:
-        fh.write(pack(ROWS))
+        fh.write(spr)
+    trav_data = bytearray()
+    trav_data += pack_mc(gen_mapart.TRAVELLER[0])
+    trav_data += pack_mc(gen_mapart.TRAVELLER[1])
     trav = os.path.join(os.path.dirname(OUT), "traveller.bin")
     with open(trav, "wb") as fh:
-        fh.write(pack_mc(gen_mapart.TRAVELLER[0]))
-        fh.write(pack_mc(gen_mapart.TRAVELLER[1]))
+        fh.write(trav_data)
+    flop_data = pack(FLOPPY)
     flop = os.path.join(os.path.dirname(OUT), "floppy.bin")
     with open(flop, "wb") as fh:
-        fh.write(pack(FLOPPY))
-    # Rabbit: body frames (multicolor) in slots 4-7, then the outline
-    # frames (hires) in slots 8-11, all in crouch, push, air, land order.
+        fh.write(flop_data)
+    rab_data = bytearray()
+    for frame in gen_mapart.RABBIT_BODY:
+        rab_data += pack_mc(frame)
+    for frame in gen_mapart.RABBIT_LINE:
+        rab_data += pack(frame)
     rab = os.path.join(os.path.dirname(OUT), "rabbit.bin")
     with open(rab, "wb") as fh:
-        for frame in gen_mapart.RABBIT_BODY:
-            fh.write(pack_mc(frame))
-        for frame in gen_mapart.RABBIT_LINE:
-            fh.write(pack(frame))
+        fh.write(rab_data)
+    combined = os.path.join(os.path.dirname(OUT), "sprites.bin")
+    with open(combined, "wb") as fh:
+        fh.write(spr)
+        fh.write(trav_data)
+        fh.write(flop_data)
+        fh.write(rab_data)
     write_png(FLOPPY, os.path.join(ROOT, "build", "shots", "floppy.png"))
 
 

@@ -12,10 +12,22 @@ meteor_open:
         jsr screen_off
         lda #0
         sta walk_on
+        sta rab_step
+        sta rab_ysgn
+        sta met_hop_col       ; the first word is a stand
         jsr trav_off
         jsr map_font_off
-        ; Before the cannon is placed, so it does not inherit the map's
-        ; feet offset or the multicolor sprite mode.
+        lda #RAB_MC1
+        sta $d025
+        lda #RAB_MC2
+        sta $d026
+        lda #RAB_BODY_COL
+        sta $d02a
+        lda #RAB_LINE_COL
+        sta $d028
+        lda $d01c
+        ora #8
+        sta $d01c
         lda #SCR_GAME
         sta screen_id
         lda #0
@@ -53,8 +65,6 @@ meteor_open:
         sta MET_MARK
         lda #1
         sta MET_KIND
-        lda #SCR_GAME
-        sta screen_id
         jsr met_ready_prompt
         jsr screen_on
         jmp flush_queue
@@ -117,7 +127,9 @@ poll_meteor:
         lda #$ff
 @fit:   sta MET_ACC
         jsr met_blasts
-@step:  lda MET_ACC
+@step:  lda MET_RUN           ; show_result ends in flush_queue: its rts
+        beq @out              ; lands here. Stop when the round is over.
+        lda MET_ACC
         cmp MET_EVERY
         bcc @after
         sec
@@ -419,20 +431,17 @@ met_city_miss:
         ldy #W_POS
         lda (ptr),y
         clc
-        adc #W_TEXT
+        adc #1
+        sta (ptr),y
+        clc
+        adc #(W_TEXT - 1)
         tay
         lda (ptr),y
         pha
-        ldy #W_POS
-        lda (ptr),y
-        clc
-        adc #1
-        ldy #W_POS
-        sta (ptr),y
-        pla
         jsr find_key
         sta flash_key
         jsr note_error
+        pla
         pla
         tax
         dex
@@ -875,24 +884,98 @@ met_cell:
         sta cptr + 1
         rts
 
-; met_cannon: sprite 1 under the active word, or hidden when none falls.
+; met_cannon: rabbit hops across the cannon row to the active word.
+; Stands on the first point. Hops two columns per arc when the point
+; changes. Lands on the point when an arc reaches or passes it.
+; Between words it waits on the last point, not hidden.
 met_cannon:
         jsr met_active
-        bcc @hide
-        jsr slot_ptr
-        ldy #W_COL
-        lda (ptr),y
-        sta draw_col
+        bcs @c
+        lda met_hop_col       ; no falling word: wait where it stands,
+        beq @gone             ; hidden only before the first point
         lda #MET_CANNON
         sta draw_row
-        lda #0
-        sta walk_frame
-        jsr trav_frame
+        lda met_hop_col
+        sta draw_col
+        jmp @idle
+@gone:  jmp trav_off
+@c:    lda #MET_CANNON
+        sta draw_row
+        lda met_hop_col
+        cmp clock_hi
+        sta draw_col
+        beq @idle
+        lda met_hop_col
+        bne @hop
+        lda clock_hi
+        sta met_hop_col
+        sta draw_col
+        jmp @idle
+@idle: lda #0
+        sta walk_on
+        lda #RAB_IDLE
+        jsr rab_frame
         jsr place_trav_cell
-        lda #COL_TRAV
-        sta $d028
         jmp trav_on
-@hide:  jmp trav_off
+@hop:  lda walk_on
+        bne @cont
+        lda #1
+        sta walk_on
+        lda #0
+        sta rab_step
+        bcs @dl
+        lda #1
+        sta rab_xsgn
+        lda #0
+        sta rab_face
+        jmp @cont
+@dl:   lda #$ff
+        sta rab_xsgn
+        lda #1
+        sta rab_face
+@cont: sei
+        lda rab_face
+        cmp rab_loaded
+        beq @mf
+        sta rab_loaded
+        jsr rab_mirror
+@mf:   cli
+        ldx rab_step
+        lda rab_hop_frame, x
+        jsr rab_frame
+@draw: jsr place_trav_cell
+        inc rab_step
+        lda rab_step
+        cmp #RAB_STEPS
+        bcc @show
+        lda #0
+        sta rab_step
+        lda rab_xsgn
+        bmi @al
+        lda met_hop_col
+        clc
+        adc #2
+        sta met_hop_col
+        cmp clock_hi
+        bcc @show
+        lda clock_hi
+        sta met_hop_col
+        lda #0
+        sta walk_on
+        jmp @show
+@al:   lda met_hop_col
+        sec
+        sbc #2
+        sta met_hop_col
+        cmp clock_hi
+        bcc @land
+        beq @land
+        jmp @show
+@land: lda clock_hi
+        sta met_hop_col
+        lda #0
+        sta walk_on
+@show: jmp trav_on
 
 .segment "RODATA"
 

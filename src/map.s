@@ -510,15 +510,9 @@ stand_at_node:
 trav_on:
         sei
         lda $d015
-        ora #(1 << 1)           ; 2, sprite 1
+        ora #(1 << 1) + (1 << 3)
         sta $d015
-        lda screen_id
-        cmp #SCR_MAP
-        bne @norab
-        lda $d015
-        ora #(1 << 3)           ; 8, sprite 3
-        sta $d015
-@norab: cli
+        cli
         rts
 
 trav_off:
@@ -527,15 +521,6 @@ trav_off:
         and #$f5                ; clear (1 << 1) and (1 << 3)
         sta $d015
         cli
-        rts
-
-; trav_frame: pointer slot 1 or 2, selected by walk_frame bit 0.
-trav_frame:
-        lda walk_frame
-        and #(1 << 0)           ; 1
-        clc
-        adc #TRAV_SLOT
-        sta SCREEN + $03F9
         rts
 
 .segment "RODATA"
@@ -629,12 +614,9 @@ place_trav_cell:
 @xhi:   lda $d010
         ora #2 + 8              ; set (1 << 1) and (1 << 3), X bit 8
         sta $d010
-@xdone: lda screen_id
-        cmp #SCR_MAP
-        bne @no3x
-        lda ptr
+@xdone: lda ptr
         sta $d006               ; sprite 3 x
-@no3x:  lda draw_row
+        lda draw_row
         asl
         asl
         asl
@@ -642,10 +624,10 @@ place_trav_cell:
         adc #SPRITE_Y0
         ldx screen_id
         cpx #SCR_MAP
-        bne @y
+        bne @yhop
         sec
         sbc #TRAV_UP
-        ldx walk_on
+@yhop:  ldx walk_on
         beq @y
         sta tmp
         ldx rab_step
@@ -668,13 +650,8 @@ place_trav_cell:
         clc
         adc tmp
 @y:     sta $d003               ; sprite 1 y
-        sta tmp
-        lda screen_id
-        cmp #SCR_MAP
-        bne @no3y
-        lda tmp
         sta $d007               ; sprite 3 y
-@no3y:  cli
+        cli
         rts
 
 ; map_event: cursor picks a neighbour, Return enters, click walks.
@@ -1111,12 +1088,7 @@ one_step:
         beq @done_rts
         sei
         sta rab_loaded
-        lda rab_face
-        beq @rf_r
         jsr rab_mirror
-        jmp @rf_end
-@rf_r:  jsr copy_rabbit
-@rf_end:
         cli
 @done_rts:
         rts
