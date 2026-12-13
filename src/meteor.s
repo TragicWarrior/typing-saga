@@ -14,6 +14,7 @@ meteor_open:
         sta walk_on
         sta rab_step
         sta rab_ysgn
+        sta met_hop_col       ; the first word is a stand
         jsr trav_off
         jsr map_font_off
         lda #RAB_MC1
@@ -884,10 +885,18 @@ met_cell:
 ; met_cannon: rabbit hops across the cannon row to the active word.
 ; Stands on the first point. Hops two columns per arc when the point
 ; changes. Lands on the point when an arc reaches or passes it.
+; Between words it waits on the last point, not hidden.
 met_cannon:
         jsr met_active
         bcs @c
-        jmp trav_off
+        lda met_hop_col       ; no falling word: wait where it stands,
+        beq @gone             ; hidden only before the first point
+        lda #MET_CANNON
+        sta draw_row
+        lda met_hop_col
+        sta draw_col
+        jmp @idle
+@gone:  jmp trav_off
 @c:    lda #MET_CANNON
         sta draw_row
         lda met_hop_col
