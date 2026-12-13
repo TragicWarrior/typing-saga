@@ -127,7 +127,9 @@ poll_meteor:
         lda #$ff
 @fit:   sta MET_ACC
         jsr met_blasts
-@step:  lda MET_ACC
+@step:  lda MET_RUN           ; show_result ends in flush_queue: its rts
+        beq @out              ; lands here. Stop when the round is over.
+        lda MET_ACC
         cmp MET_EVERY
         bcc @after
         sec
