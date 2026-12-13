@@ -60,6 +60,7 @@ meteor_open:
         lda prog_zone
         sta sess_zone
         jsr met_params
+        jsr met_rotate
         jsr met_screen
         lda frames
         sta MET_MARK
@@ -521,6 +522,39 @@ met_spawn:
 @no:    clc
         rts
 
+; met_rotate: the round starts at a pseudo-random word of this zone's
+; own table, so two rounds differ in word order and layout. The walk
+; still goes in table order and wraps, and the quota stays under the
+; table size, so no word repeats within a round and none is dropped.
+met_rotate:
+        jsr met_random
+        lda prog_zone
+        cmp #2
+        beq @z2
+        ldy met_z1_n
+        jmp @go
+@z2:    ldy met_z2_n
+@go:    cpy #0
+        beq @out
+        sty tmp
+        txa
+@red:   sec
+        sbc tmp
+        bcs @red
+        clc
+        adc tmp
+        sta MET_INDEX
+@out:   rts
+
+; met_random: X is a fresh value each call. frames counts raster IRQs
+; since power-on, so the value moves between rounds and between the
+; spawns of one round; clock_s mixes in the seconds of the session.
+met_random:
+        lda frames
+        eor clock_s
+        tax
+        rts
+
 ; met_fetch: the next word of this zone lands in MET_SCRATCH.
 met_fetch:
         jsr met_word_ptr
@@ -594,18 +628,19 @@ met_find_slot:
 
 ; met_find_col: draw_col is a free column for the scratch word.
 ; A free span keeps one blank cell beside every word already up.
+; The start column is a fresh lattice point each spawn, so the layout
+; of a round varies with the round.
 met_find_col:
         lda MET_SCRATCH
         sta draw_len
-        lda MET_INDEX
+        jsr met_random
+        txa
+        and #$07
         asl
         asl
         clc
         adc #2
-        cmp #28
-        bcc @use
-        lda #2
-@use:   sta draw_col
+        sta draw_col
         ldx #24
 @try:   txa
         pha
