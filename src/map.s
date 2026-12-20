@@ -739,7 +739,8 @@ map_dir:
 @out:   rts
 
 ; map_click: the cell under the pointer. The current node is entered.
-; Another open node is a walk along the graph.
+; Another node is a walk along the road toward it, cut where the road
+; locks or is still unpassed (see cut_path).
 map_click:
         jsr find_click
         cmp #NODE_NONE
@@ -755,9 +756,10 @@ map_click:
         jmp begin_edge
 @out:   rts
 
-; find_click: A is the open node under the pointer, or NODE_NONE.
-; A hit is anywhere in the metatile. The gate's landmark is 2x2
-; metatiles, so its hit box is the whole fort.
+; find_click: A is the node under the pointer, locked or not, or
+; NODE_NONE. A hit is anywhere in the metatile. The gate's landmark
+; is 2x2 metatiles, so its hit box is the whole fort. A locked node
+; is a valid click: build_path cuts the walk short of it.
 find_click:
         lda MAP_BASE + 4
         sta walk_dest
@@ -786,8 +788,6 @@ find_click:
         sbc (ptr),y
         cmp draw_len
         bcs @next
-        jsr node_open
-        bcc @none
         lda draw_i
         rts
 @next:  ldx draw_i
@@ -796,8 +796,11 @@ find_click:
 @none:  lda #NODE_NONE
         rts
 
-; build_path: BFS over open neighbours from map_node to walk_goal.
-; Carry set when path_nodes holds the nodes to visit, start excluded.
+; build_path: BFS over the road from map_node to walk_goal, then
+; cut_path trims the visit list where the road locks or is still
+; unpassed. Locked nodes are road too: the click may point past a
+; gate, and the walk then ends at the gate. Carry set when
+; path_nodes holds the nodes to visit, start excluded.
 build_path:
         ldy #0
         lda #NODE_NONE
@@ -824,14 +827,13 @@ build_path:
         lda tmp
         cmp walk_goal
         beq @found
-        ; An unpassed stop can be the goal. It is not a waypoint,
-        ; so a click past the frontier finds no path and does nothing.
+        ; Every neighbour joins the search, locked or not. cut_path
+        ; below is what keeps the walk off locked road and stops it
+        ; on the frontier. The road is a chain of at most nine nodes,
+        ; so the queue never needs a tenth slot.
         ldx tmp
         jsr node_addr
-        jsr node_through
-        bcs @walk
-        jmp @pop
-@walk:  ldy #NODE_N
+        ldy #NODE_N
         lda #4
         sta walk_mark
 @dir:   lda (ptr),y
@@ -842,23 +844,6 @@ build_path:
         cmp #NODE_NONE
         bne @nd
         stx walk_step
-        lda ptr
-        pha
-        lda ptr + 1
-        pha
-        tya
-        pha
-        ldx walk_step
-        jsr node_addr
-        jsr node_open
-        pla
-        tay
-        pla
-        sta ptr + 1
-        pla
-        sta ptr
-        bcc @nd
-        ldx walk_step
         lda tmp
         sta bfs_par,x
         ; Y is the direction slot. The queue index goes in X so iny
@@ -876,7 +861,7 @@ build_path:
 @fail:  clc
         rts
 @found: jsr unwind
-        sec
+        jsr cut_path
         rts
 
 ; unwind: parents point back at the start. Reverse the nodes to visit.
@@ -924,6 +909,39 @@ unwind:
         dec draw_col
         jmp @sw
 @done:  rts
+
+; cut_path: drop the tail of path_nodes at the first node the
+; traveller may not enter. The open nodes are a prefix of the road:
+; the passed stops and the tunnel and start, then the frontier. A
+; click past the frontier therefore ends on the frontier, and a
+; click on a locked node ends on the last open node before it. The
+; goal itself is walked to when it is open. The slot index rides
+; the stack; the slot holds a node number, and that number goes to
+; node_addr so ptr points at the record node_open reads. Carry set
+; when nodes remain: an empty visit list means the click found no
+; step to take.
+cut_path:
+        ldy #0
+@loop:   cpy path_n
+        beq @done
+        tya
+        pha
+        tax
+        lda path_nodes,x
+        tax
+        jsr node_addr
+        jsr node_open
+        pla
+        tay
+        bcs @keep
+        sty path_n
+        beq @none
+@done:   sec
+        rts
+@none:   clc
+        rts
+@keep:   iny
+        jmp @loop
 
 ; begin_edge: walk map_node toward path_nodes[path_i].
 ; The route index and length come from the source node's record.

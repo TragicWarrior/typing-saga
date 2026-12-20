@@ -4105,6 +4105,62 @@ def main():
                   mon.peek(lab["prog_zone"])[0], vic_color(mon, 0xD021),
                   meadow, mon.peek(lab["map_node"])[0]))
 
+        # Click-walk checks. A click hops the road toward the target
+        # and stops where the road stops being open: on the frontier
+        # when the click points past a gate, all the way when every
+        # node is passed. Each case pokes the progress it needs, then
+        # the traveller goes back to the start and zone 1 stays fully
+        # passed for the tunnel walk below.
+        def click_walk(k, here, goal, timeout=30):
+            mon.poke_many([
+                (lab["prog_passed"], k),
+                (lab["map_node"], here),
+                (lab["prog_node"], here),
+            ])
+            node = z1["nodes"][goal]
+            cx = node["col"] * 8 + 4
+            cy = node["row"] * 8 + 4
+            poke_mouse(mon, lab, cx, cy, 1)
+            poke_mouse(mon, lab, cx, cy, 0)
+            deadline = time.time() + 5
+            while (mon.peek(lab["walk_on"])[0] == 0
+                    and time.time() < deadline):
+                time.sleep(0.02)
+            deadline = time.time() + timeout
+            while mon.peek(lab["walk_on"])[0] and time.time() < deadline:
+                time.sleep(0.05)
+            return mon.peek(lab["map_node"])[0]
+
+        stops = road_stops(z1)
+        # From the frontier a click on a passed node behind walks
+        # back. The old path search never left a non-waypoint node.
+        got = click_walk(1, stops[1], z1["start"])
+        check("click_back_frontier", got == z1["start"],
+              "node=%s want=%d" % (got, z1["start"]))
+        # On the frontier, a click on the locked stop right ahead is
+        # no step: the cut empties the visit list and the traveller
+        # stays. The cut must test the node in each slot, not the
+        # slot number itself.
+        got = click_walk(0, stops[0], stops[1])
+        check("click_locked_stop", got == stops[0],
+              "node=%s want=%d" % (got, stops[0]))
+        # The gate is past three passed stops and the game. The click
+        # on the fort stops on the game, the frontier, not beyond.
+        got = click_walk(3, z1["start"], gate_i)
+        check("click_stop_gate", got == stops[3],
+              "node=%s want=%d" % (got, stops[3]))
+        # With every stop passed the whole road is open, so the click
+        # on the tunnel walks all the way to it.
+        got = click_walk(7, z1["start"], _tun_i)
+        check("click_whole_road", got == _tun_i,
+              "node=%s want=%d" % (got, _tun_i))
+        mon.poke_many([
+            (lab["prog_passed"], 7),
+            (lab["map_node"], z1["start"]),
+            (lab["prog_node"], z1["start"]),
+            (lab["dbg_pass"], 0),
+        ])
+
         # Zone 1 is passed now, so its tunnel past the castle is open:
         # walk the whole road to it and it offers both zones.
         got = walk_nodes(mon, lab, by_name, z1, z1["start"], _tun_i)

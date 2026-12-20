@@ -96,6 +96,9 @@ walk_goal:      .res 1
 bar_open:       .res 1
 path_n:         .res 1
 path_i:         .res 1
+; One entry per node. Both zone maps hold nine nodes, so the BFS
+; queue (each node queued once), the parent map, and the visit list
+; (start excluded, so eight at most) all fit nine bytes exactly.
 path_nodes:     .res 9
 bfs_q:          .res 9
 bfs_par:        .res 9
