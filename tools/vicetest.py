@@ -751,9 +751,9 @@ def check_report_file(check):
 
 def check_student_disk(disk, lab, c, by_name, check):
     """The suite leaves ADA.TS. Final zone is 1: the last save is the
-    tunnel home. Passed stops, the lesson-1 scores, and one session
-    are what that save should hold. A .TN-only disk is then renamed
-    by the roster on the next boot."""
+    tunnel home. Passed stops, the lesson-1 scores, one session, and
+    the sound flag are what that save should hold. A .TN-only disk is
+    then renamed by the roster on the next boot."""
     listing = c1541_dir(disk).lower()
     check("dir_ada", '"ada.ts"' in listing and "seq" in listing, listing[-300:])
     try:
@@ -765,15 +765,17 @@ def check_student_disk(disk, lab, c, by_name, check):
     lesson1 = gen_lessons.text_for(1, 1, "pc")
     scored = gen_lessons.grade(
         len(lesson1) + 1, len(lesson1), 1, 10, 1)
-    ok = (got["ver"] == 1 and got["zone"] == 1 and got["node"] == 0xFF
+    ok = (got["ver"] == 2 and got["sound"] == 1
+          and got["zone"] == 1 and got["node"] == 0xFF
           and got["passed"][0] == 7 and (got["open"] & 2) != 0
           and got["wpm"][0] == scored["gross"] and got["acc"][0] == scored["acc"]
           and got["stars"][0] == scored["stars"] and got["sessions"] >= 1
           and any(got["keys"]))
     check("student_file", ok,
-          "zone=%d node=%d passed=%d open=%d wpm=%d acc=%d stars=%d sess=%d" % (
+          "zone=%d node=%d passed=%d open=%d wpm=%d acc=%d stars=%d sess=%d snd=%d" % (
               got["zone"], got["node"], got["passed"][0], got["open"],
-              got["wpm"][0], got["acc"][0], got["stars"][0], got["sessions"]))
+              got["wpm"][0], got["acc"][0], got["stars"][0], got["sessions"],
+              got["sound"]))
     if not ok:
         return
     student.rename_entry(disk, "ADA.TS", "ADA.TN")
@@ -940,7 +942,8 @@ def check_meteor(disk, lab, c, by_name, check):
     one failing round. Realtime, so a 36-frame step is not eaten by warp.
     The student file checks have already finished."""
     missing = [
-        name for name in ("les_typed", "best_wpm", "prog_stars", "sessions")
+        name for name in ("les_typed", "best_wpm", "prog_stars", "sessions",
+                          "dbg_snd", "sound_on")
         if name not in lab]
     if missing:
         check("meteor_labels", False, " ".join(missing))
@@ -1106,6 +1109,33 @@ def check_meteor(disk, lab, c, by_name, check):
                   typed0, mon.peek(lab["les_typed"])[0], remain,
                   spawned0, mon.peek(c["MET_SPAWNED"])[0],
                   None if nxt is None else nxt["row"]))
+
+        # A glyph the falling word does not need is always graded a miss,
+        # because met_type matches only the next letter of the active word.
+        # The miss must ring the gong while sound is on and stay silent
+        # while sound is off. The wrong-key error counters do not matter
+        # here: the abort check does not read them and a re-entry zeroes
+        # them anyway.
+        if nxt is not None:
+            word_low = nxt["text"].decode("latin1").lower()
+            wrong = None
+            for ch in "abcdefghijklmnopqrstuvwxyz":
+                if ch not in word_low:
+                    wrong = glyph_key(by_name, ch)
+                    break
+            if wrong is not None:
+                mon.poke_many([(lab["dbg_snd"], 0), (lab["sound_on"], 0)])
+                tap(mon, lab, wrong)
+                check("meteor_silent",
+                      mon.peek(lab["dbg_snd"])[0] == 0,
+                      "dbg_snd=%d with sound off"
+                      % mon.peek(lab["dbg_snd"])[0])
+                mon.poke_many([(lab["dbg_snd"], 0), (lab["sound_on"], 1)])
+                tap(mon, lab, wrong)
+                check("meteor_gong",
+                      mon.peek(lab["dbg_snd"])[0] == 2,
+                      "dbg_snd=%d with sound on"
+                      % mon.peek(lab["dbg_snd"])[0])
 
         tap(mon, lab, by_name["stop"])
         back = wait_sid(mon, lab, c["SCR_MAP"], timeout=8)
@@ -1318,6 +1348,13 @@ def check_meteor(disk, lab, c, by_name, check):
               and errs == 0 and acc == 100 and gross >= 10 and stars_n >= 1,
               "title=%r verdict=%r gross=%d acc=%d stars=%d err=%d" % (
                   title, verdict, gross, acc, stars_n, errs))
+        # The pass round had zero errors, so every key was correct and the
+        # last correct key left the clack marker in dbg_snd. Nothing on the
+        # result screen fires sfx without a keypress, so it still reads 1.
+        check("meteor_clack",
+              mon.peek(lab["dbg_snd"])[0] == 1,
+              "dbg_snd=%d after a clean round"
+              % mon.peek(lab["dbg_snd"])[0])
         tap(mon, lab, by_name["return"])
         back = wait_sid(mon, lab, c["SCR_MAP"])
         after_wpm = mon.peek(lab["best_wpm"] + slot_i)[0]
@@ -2822,7 +2859,8 @@ def main():
                  "sess_n", "sess_log", "sess_prior", "sess_keys",
                  "sessions", "pc_plain", "stu_name",
                  "les_on", "les_typed", "tod_on", "flop_hold", "flop_seen",
-                 "teach_loaded", "stu_on", "pw_len", "pw_mode"):
+                 "teach_loaded", "stu_on", "pw_len", "pw_mode",
+                 "music_on", "music_step"):
         if name not in lab:
             raise SystemExit("label file has no %s" % name)
     c = consts.load()
@@ -3278,15 +3316,19 @@ def main():
             c, c["MENU_ITEM0_ROW"], c["MENU_ITEM_COL"]), c["SET_PC_LEN"])
         c64_item = peek_chars(mon, cell_addr(
             c, c["MENU_ITEM1_ROW"], c["MENU_ITEM_COL"]), c["SET_C64_LEN"])
+        snd_item = peek_chars(mon, cell_addr(
+            c, c["MENU_ITEM2_ROW"], c["MENU_ITEM_COL"]), c["SET_SND_LEN"])
         back_item = peek_chars(mon, cell_addr(
-            c, c["MENU_ITEM2_ROW"], c["MENU_ITEM_COL"]), c["SET_BACK_LEN"])
+            c, c["MENU_ITEM3_ROW"], c["MENU_ITEM_COL"]), c["SET_BACK_LEN"])
         check("settings_click",
               mon.peek(lab["screen_id"])[0] == c["SCR_SETTINGS"]
               and pc_item == b"Mimic PC layout (default)"
               and c64_item == b"Use C64 layout"
+              and snd_item == b"Sound: on "
               and back_item == b"Back",
-              "id=%d %r %r %r" % (
-                  mon.peek(lab["screen_id"])[0], pc_item, c64_item, back_item))
+              "id=%d %r %r %r %r" % (
+                  mon.peek(lab["screen_id"])[0], pc_item, c64_item,
+                  snd_item, back_item))
         check("shot_settings", shot(mon, os.path.join(shots, "03_settings.png")))
         mark0 = mon.peek(cell_addr(c, c["MENU_ITEM0_ROW"], c["MARK_COL"]))[0]
         mark1 = mon.peek(cell_addr(c, c["MENU_ITEM1_ROW"], c["MARK_COL"]))[0]
@@ -3313,12 +3355,12 @@ def main():
         mark0 = mon.peek(cell_addr(c, c["MENU_ITEM0_ROW"], c["MARK_COL"]))[0]
         mark1 = mon.peek(cell_addr(c, c["MENU_ITEM1_ROW"], c["MARK_COL"]))[0]
         back_hi = mon.peek(cell_addr(
-            c, c["MENU_ITEM2_ROW"], c["MENU_ITEM_COL"]))[0]
+            c, c["MENU_ITEM3_ROW"], c["MENU_ITEM_COL"]))[0]
         hint = peek_chars(mon, cell_addr(
             c, c["BACK_HINT_ROW"], c["B_HINT_COL"]), c["B_HINT_LEN"])
         check("layout_apply",
               mark0 == 32 and mark1 == c["CHECK_CH"]
-              and mon.peek(lab["menu_sel"])[0] == 2
+              and mon.peek(lab["menu_sel"])[0] == 3
               and mon.peek(lab["layout_mode"])[0] == 1
               and mon.peek(lab["screen_id"])[0] == c["SCR_SETTINGS"]
               and (back_hi & 128) != 0
@@ -3342,7 +3384,7 @@ def main():
         poke_mouse(mon, lab, hx, hy, 0)
         deadline = time.time() + 5
         while time.time() < deadline:
-            if mon.peek(lab["menu_sel"])[0] == 2:
+            if mon.peek(lab["menu_sel"])[0] == 3:
                 break
             time.sleep(0.05)
         mark0 = mon.peek(cell_addr(c, c["MENU_ITEM0_ROW"], c["MARK_COL"]))[0]
@@ -3350,13 +3392,45 @@ def main():
         check("layout_apply_click",
               mon.peek(lab["screen_id"])[0] == c["SCR_SETTINGS"]
               and mon.peek(lab["layout_mode"])[0] == 0
-              and mon.peek(lab["menu_sel"])[0] == 2
+              and mon.peek(lab["menu_sel"])[0] == 3
               and mark0 == c["CHECK_CH"] and mark1 == 32,
               "id=%d mode=%d sel=%d mark %d %d" % (
                   mon.peek(lab["screen_id"])[0],
                   mon.peek(lab["layout_mode"])[0],
                   mon.peek(lab["menu_sel"])[0], mark0, mark1))
-        hy = c["MENU_ITEM2_ROW"] * 8 + 4
+        # The sound row toggles the flag; the bar stays on it and the
+        # save picks the new value up.
+        tap(mon, lab, by_name["cud"], shift=1)
+        check("sound_row",
+              mon.peek(lab["menu_sel"])[0] == 2
+              and mon.peek(lab["sound_on"])[0] == 1,
+              "sel=%d snd=%d" % (
+                  mon.peek(lab["menu_sel"])[0], mon.peek(lab["sound_on"])[0]))
+        tap(mon, lab, by_name["return"])
+        snd = b""
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            snd = peek_chars(mon, cell_addr(
+                c, c["MENU_ITEM2_ROW"], c["MENU_ITEM_COL"]), c["SET_SND_LEN"])
+            if snd == b"Sound: off":
+                break
+            time.sleep(0.05)
+        check("sound_toggle_off",
+              snd == b"Sound: off" and mon.peek(lab["sound_on"])[0] == 0,
+              "%r snd=%d" % (snd, mon.peek(lab["sound_on"])[0]))
+        tap(mon, lab, by_name["return"])
+        snd = b""
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            snd = peek_chars(mon, cell_addr(
+                c, c["MENU_ITEM2_ROW"], c["MENU_ITEM_COL"]), c["SET_SND_LEN"])
+            if snd == b"Sound: on ":
+                break
+            time.sleep(0.05)
+        check("sound_toggle_on",
+              snd == b"Sound: on " and mon.peek(lab["sound_on"])[0] == 1,
+              "%r snd=%d" % (snd, mon.peek(lab["sound_on"])[0]))
+        hy = c["MENU_ITEM3_ROW"] * 8 + 4
         poke_mouse(mon, lab, hx, hy, 0)
         poke_mouse(mon, lab, hx, hy, 1)
         poke_mouse(mon, lab, hx, hy, 0)
@@ -3421,6 +3495,17 @@ def main():
                    vic_color(mon, 0xD025), vic_color(mon, 0xD026),
                    vic_color(mon, 0xD028), vic_color(mon, 0xD02A),
                     chr1 == z1["charset"]))
+        # Map music: the tune runs while the map is up. One note
+        # every NOTE_FRAMES frames, so thirty frames move the step
+        # at least twice. The wait lets show_map finish first.
+        wait_frames(mon, lab, 4)
+        check("music_map_on", mon.peek(lab["music_on"])[0] == 1,
+              "on=%d" % mon.peek(lab["music_on"])[0])
+        step0 = mon.peek(lab["music_step"])[0]
+        wait_frames(mon, lab, 30)
+        step1 = mon.peek(lab["music_step"])[0]
+        check("music_steps", step1 != step0,
+              "step %d -> %d" % (step0, step1))
         sp1 = mon.peek(c["SCREEN"] + 0x3F9)[0]
         sp3 = mon.peek(c["SCREEN"] + 0x3FB)[0]
         rabbit_bin = open(
@@ -3458,9 +3543,22 @@ def main():
         check("map_b",
               mon.peek(lab["screen_id"])[0] == c["SCR_MENU"],
               "id=%d" % mon.peek(lab["screen_id"])[0])
+        check("music_off_map", mon.peek(lab["music_on"])[0] == 0,
+              "on=%d" % mon.peek(lab["music_on"])[0])
         tap(mon, lab, by_name["return"])
         got = wait_sid(mon, lab, c["SCR_MAP"])
         check("map_b_return", got == c["SCR_MAP"], "id=%d" % got)
+        wait_frames(mon, lab, 4)
+        check("music_restarts", mon.peek(lab["music_on"])[0] == 1,
+              "on=%d" % mon.peek(lab["music_on"])[0])
+        # The flag only moves on the settings screen, but the guard
+        # in music_tick stops a tune that is already up. The save
+        # that follows must still carry sound 1.
+        mon.poke_many([(lab["sound_on"], 0)])
+        wait_frames(mon, lab, 4)
+        check("music_flag_off", mon.peek(lab["music_on"])[0] == 0,
+              "on=%d" % mon.peek(lab["music_on"])[0])
+        mon.poke_many([(lab["sound_on"], 1)])
         tap(mon, lab, by_name["Q"])
         got = wait_sid(mon, lab, c["SCR_TITLE"])
         try:
@@ -3706,6 +3804,9 @@ def main():
               and mon.peek(lab["screen_id"])[0] == c["SCR_MAP"],
               "at2=%s toward3=%s id=%d" % (
                   got, went, mon.peek(lab["screen_id"])[0]))
+        # A hop stays on the map, so the tune carries on through it.
+        check("music_hop_on", mon.peek(lab["music_on"])[0] == 1,
+              "on=%d" % mon.peek(lab["music_on"])[0])
         mon.poke_many([(lab["map_node"], l3_i)])
         tap(mon, lab, by_name["return"])
         check("locked_return",
@@ -3736,6 +3837,10 @@ def main():
                   mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021), title,
                   mon.peek(0xD018)[0], mon.peek(0xD01C)[0],
                   vic_color(mon, 0xD028)))
+        # Leaving the map stops the tune, even into a lesson.
+        wait_frames(mon, lab, 3)
+        check("music_lesson_off", mon.peek(lab["music_on"])[0] == 0,
+              "on=%d" % mon.peek(lab["music_on"])[0])
         prompt = peek_chars(mon, cell_addr(
             c, c["HUD_ROW"], c["READY_COL"]), c["READY_LEN"])
         f_cell = by_name["F"]["cells"][0][0]
@@ -3867,6 +3972,9 @@ def main():
               "id=%d bg=%d passed=%d d018=%02x" % (
                   mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021),
                   mon.peek(lab["prog_passed"])[0], mon.peek(0xD018)[0]))
+        wait_frames(mon, lab, 3)
+        check("music_back_on", mon.peek(lab["music_on"])[0] == 1,
+              "on=%d" % mon.peek(lab["music_on"])[0])
         tap(mon, lab, by_name["stop"])
         tap(mon, lab, by_name["cud"])
         tap(mon, lab, by_name["return"])
@@ -3921,6 +4029,9 @@ def main():
               "typed %d -> %d err %d -> %d" % (
                   typed0, mon.peek(lab["les_typed"])[0],
                   err0, mon.peek(lab["les_errors"])[0]))
+        check("lesson_gong",
+              mon.peek(lab["dbg_snd"])[0] == 2,
+              "snd=%d" % mon.peek(lab["dbg_snd"])[0])
         check("shot_lesson",
               shot(mon, os.path.join(shots, "08_lesson.png")))
         tap(mon, lab, glyph_key(by_name, lesson_text[0]))
@@ -3929,6 +4040,9 @@ def main():
         check("typed_green",
               ok_ink == c["LES_OK"] and cur_ink == c["LES_AHEAD"],
               "ink %d %d" % (ok_ink, cur_ink))
+        check("lesson_clack",
+              mon.peek(lab["dbg_snd"])[0] == 1,
+              "snd=%d" % mon.peek(lab["dbg_snd"])[0])
         type_chars(mon, lab, by_name, lesson_text[1:])
         deadline = time.time() + 5
         sid = 0

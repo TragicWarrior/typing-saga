@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Encode and decode a v1 student file, and walk a d64 for the tests.
+"""Encode and decode a student file, and walk a d64 for the tests.
 
-The file is 271 bytes, so it takes two 1541 blocks. tools/vicetest.py
+v2 is 272 bytes with the sound flag at +271; v1 is the old 271-byte
+shape with no sound flag. Both take two 1541 blocks. tools/vicetest.py
 reads the image directly: this VICE's c1541 `read` opens PRG files
 only and returns FILE NOT FOUND for a SEQ .TS. `extract` does copy
 the bytes, and the directory parser checks them.
@@ -12,14 +13,19 @@ Offsets match STU_VER in src/constants.inc.
 import os
 import sys
 
-STU_SIZE = 271
+STU_SIZE = 272
+STU_SIZE_V1 = 271
 STU_HDR = 77
 
 
 def encode(doc):
-    """Build a 271-byte file. Missing lists are zeros."""
-    buf = bytearray(STU_SIZE)
-    buf[0] = doc.get("ver", 1) & 255
+    """Build a student file. Missing lists are zeros. The default is
+    v2, 272 bytes with the sound flag at +271 (1, on). ver 1 keeps the
+    old 271-byte shape and carries no sound flag."""
+    ver = doc.get("ver", 2) & 255
+    size = STU_SIZE_V1 if ver == 1 else STU_SIZE
+    buf = bytearray(size)
+    buf[0] = ver
     buf[1] = doc.get("layout", 0) & 255
     buf[2] = doc.get("zone", 1) & 255
     buf[3] = doc.get("node", 0xFF) & 255
@@ -32,16 +38,23 @@ def encode(doc):
     sessions = doc.get("sessions", 0) & 0xFFFF
     buf[269] = sessions & 255
     buf[270] = (sessions >> 8) & 255
+    if size == STU_SIZE:
+        buf[271] = doc.get("sound", 1) & 255
     return bytes(buf)
 
 
 def decode(blob):
-    """Return the fields. A 273-byte blob is treated as a load address
-    plus the file, which is what a PRG read would look like."""
+    """Return the fields. A blob two bytes longer is treated as a load
+    address plus the file, which is what a PRG read would look like.
+    v1 files are 271 bytes and carry no sound flag: they read as on."""
     data = bytes(blob)
-    if len(data) == STU_SIZE + 2:
+    if len(data) in (STU_SIZE + 2, STU_SIZE_V1 + 2):
         data = data[2:]
-    if len(data) != STU_SIZE:
+    if len(data) == STU_SIZE_V1:
+        sound = 1
+    elif len(data) == STU_SIZE:
+        sound = data[271]
+    else:
         raise ValueError("student file is %d bytes" % len(data))
     return {
         "ver": data[0],
@@ -55,6 +68,7 @@ def decode(blob):
         "acc": list(data[141:205]),
         "keys": list(data[205:269]),
         "sessions": data[269] + 256 * data[270],
+        "sound": sound,
     }
 
 
@@ -165,19 +179,28 @@ def rename_entry(path, old, new):
 
 def _self_check():
     blob = encode({
-        "ver": 1, "layout": 1, "zone": 2, "node": 4, "open": 3,
+        "ver": 2, "layout": 1, "zone": 2, "node": 4, "open": 3,
         "passed": [7], "stars": [2], "wpm": [36], "acc": [97],
         "keys": [0, 1], "sessions": 3,
     })
     got = decode(blob)
-    if got["ver"] != 1 or got["zone"] != 2 or got["passed"][0] != 7:
+    if got["ver"] != 2 or got["zone"] != 2 or got["passed"][0] != 7:
         raise SystemExit("round trip header failed")
     if got["wpm"][0] != 36 or got["acc"][0] != 97 or got["stars"][0] != 2:
         raise SystemExit("round trip scores failed")
     if got["sessions"] != 3 or got["keys"][1] != 1 or got["layout"] != 1:
         raise SystemExit("round trip tail failed")
+    if got["sound"] != 1:
+        raise SystemExit("round trip sound failed")
     if len(blob) != STU_SIZE or STU_HDR != 77:
         raise SystemExit("size")
+    if decode(encode({"sound": 0}))["sound"] != 0:
+        raise SystemExit("sound off failed")
+    # v1 keeps the old 271-byte shape and reads as sound on.
+    blob1 = encode({"ver": 1, "sessions": 3})
+    got1 = decode(blob1)
+    if len(blob1) != STU_SIZE_V1 or got1["ver"] != 1 or got1["sound"] != 1:
+        raise SystemExit("v1 round trip failed")
     print("student.py round trip ok")
 
 

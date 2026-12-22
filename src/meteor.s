@@ -305,8 +305,10 @@ met_type:
         cmp typed_ch
         beq @good
         jsr met_miss
+        jsr sfx_gong
         jmp met_cannon
 @good:  jsr note_good
+        jsr sfx_clack
         lda #0
         ldy #W_BAD
         sta (ptr),y

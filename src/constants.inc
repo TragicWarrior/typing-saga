@@ -216,6 +216,7 @@ MENU_PRINT_LEN  = 17
 SET_PC_LEN      = 25
 SET_C64_LEN     = 14
 SET_BACK_LEN    = 4
+SET_SND_LEN     = 10
 ; Role screen, between title and who's typing. Items ride the menu rows.
 ROLE_TITLE_COL  = 14
 ROLE_TITLE_LEN  = 12
@@ -371,6 +372,9 @@ ZONE_MAPS       = 2
 ; One cell step every N frames. Short paths stay quick in the tests.
 WALK_EVERY      = 2
 
+; Map music: one note every N frames, sixteen steps per pass.
+NOTE_FRAMES     = 14
+
 ; Traveller sprite. Slot 1 is frame 0. Slot 2 is frame 1.
 ; On the map the sprite is multicolor: $D025 black, $D026 light red,
 ; $D028 light blue. TRAV_DX / TRAV_UP put its feet on the stop panel.
@@ -435,7 +439,7 @@ ZONE2_NAME_LEN  = 9
 ;   prog_open +4  bit 0 = zone 1 is open (1 << zone-1)
 ;   prog_passed +5  eight bytes, stops passed in that zone
 ;   prog_stars +13  eight by eight star counts, 0..3
-PROG_FILE_VER   = 1
+PROG_FILE_VER   = 2
 PROG_PASSED_OFF = 5
 PROG_STARS_OFF  = 13
 ; Stops per zone: prog_passed and the score tables are indexed by a flat
@@ -554,10 +558,10 @@ Z8_STAR2_ACC    = 95
 Z8_STAR3_WPM    = 35
 Z8_STAR3_ACC    = 98
 
-; Student file v1. One SEQ file per student. The directory is the list:
-; names ending in .TS. 271 bytes, so the file occupies two 1541 blocks.
-; Bytes 0-76 are prog_ver through prog_stars. Bytes 77-270 are best_wpm,
-; best_acc, stu_keys, and the session count.
+; Student file v2. One SEQ file per student. The directory is the list:
+; names ending in .TS. 272 bytes, so the file occupies two 1541 blocks.
+; Bytes 0-76 are prog_ver through prog_stars. Bytes 77-271 are best_wpm,
+; best_acc, stu_keys, the session count, and the sound flag.
 ;   +0   version (STU_VER)
 ;   +1   layout, 0 = PC, 1 = C64
 ;   +2   zone
@@ -569,12 +573,16 @@ Z8_STAR3_ACC    = 98
 ;   +141 best accuracy[64]
 ;   +205 per-key error totals[64]
 ;   +269 session count, low byte then high byte
+;   +271 sound flag, 1 = key sounds on. v1 files (STU_VER_V1) stop at
+;        +270 and read as sound on; they save back as v2.
 ; Safe save never uses @0:. It writes NAME.TN, scratches NAME.TS, then
 ; renames. A .TN with no .TS is renamed on the way into who's typing.
 ; The list is paged: STU_SLOTS names per page, a More/First row to
 ; change page, then New student (or Log out). The disk is the limit.
-STU_VER         = 1
-STU_SIZE        = 271
+STU_VER         = 2
+STU_SIZE        = 272
+STU_VER_V1      = 1
+STU_SIZE_V1     = 271
 STU_HDR         = 77
 STU_SLOTS       = 5
 STU_NAME_MAX    = 12

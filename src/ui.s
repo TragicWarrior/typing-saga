@@ -14,6 +14,8 @@ ui_teacher:     .byte "Teacher"
 ui_set_name:    .byte "SETTINGS"
 ui_pc:          .byte "Mimic PC layout (default)"
 ui_c64:         .byte "Use C64 layout"
+ui_snd_on:      .byte "Sound: on "
+ui_snd_off:     .byte "Sound: off"
 ui_back:        .byte "Back"
 ui_back_hint:   .byte "SHIFT+B = BACK"
 ui_b_hint = ui_back_hint
@@ -230,12 +232,18 @@ mark_ptr:
 @nc:    rts
 
 ; flush_queue: drop events that belonged to the screen we just left.
+; The map music is the one sound tied to a screen: any other screen
+; stops it, so a hop or a zone switch, which stay on the map, do not.
 flush_queue:
         sei
         lda q_w
         sta q_r
         cli
-        rts
+        lda screen_id
+        cmp #SCR_MAP
+        beq @out
+        jsr music_stop
+@out:   rts
 
 show_title:
         jsr screen_off
@@ -365,7 +373,7 @@ show_settings:
         lda #0
         sta draw_rev
         jsr draw_text
-        lda #3
+        lda #4
         sta menu_count
         lda layout_mode
         sta menu_sel
@@ -389,16 +397,33 @@ show_settings:
         sta menu_row + 1
         lda #MENU_ITEM_COL
         sta menu_col + 1
-        lda #<ui_back
+        lda #<ui_snd_on
         sta menu_lo + 2
-        lda #>ui_back
+        lda #>ui_snd_on
         sta menu_hi + 2
-        lda #SET_BACK_LEN
+        lda sound_on
+        bne @snd_len
+        lda #<ui_snd_off
+        sta menu_lo + 2
+        lda #>ui_snd_off
+        sta menu_hi + 2
+@snd_len:
+        lda #SET_SND_LEN
         sta menu_len + 2
         lda #MENU_ITEM2_ROW
         sta menu_row + 2
         lda #MENU_ITEM_COL
         sta menu_col + 2
+        lda #<ui_back
+        sta menu_lo + 3
+        lda #>ui_back
+        sta menu_hi + 3
+        lda #SET_BACK_LEN
+        sta menu_len + 3
+        lda #MENU_ITEM3_ROW
+        sta menu_row + 3
+        lda #MENU_ITEM_COL
+        sta menu_col + 3
         lda #SCR_SETTINGS
         sta screen_id
         jsr draw_items
@@ -718,13 +743,33 @@ activate:
 @set:   cmp #SCR_SETTINGS
         bne @who
         lda menu_sel
-        cmp #2
-        bne @lay
+        cmp #3
+        bne @snd
         jmp show_menu
+@snd:   cmp #2
+        bne @lay
+        lda sound_on
+        eor #1                  ; Z set means the new value is 0
+        sta sound_on
+        beq @snd_off
+        lda #<ui_snd_on
+        sta menu_lo + 2
+        lda #>ui_snd_on
+        sta menu_hi + 2
+        jmp @snd_save
+@snd_off:
+        lda #<ui_snd_off
+        sta menu_lo + 2
+        lda #>ui_snd_off
+        sta menu_hi + 2
+@snd_save:
+        jsr stu_save            ; no-op with no student
+        jsr draw_items
+        jmp disk_msg
 @lay:   sta layout_mode
         sta prog_layout
         jsr stu_save
-        lda #2                  ; park the bar on Back
+        lda #3                  ; park the bar on Back
         sta menu_sel
         jsr draw_items
         jmp disk_msg
