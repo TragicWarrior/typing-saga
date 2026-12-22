@@ -143,6 +143,10 @@ main:
         sta prog_open           ; (1 << 0), zone 1 is open
         lda #NODE_NONE
         sta prog_node
+        lda #1
+        sta sound_on
+        lda #$0f                ; voice 3 volume, filter off
+        sta $d418
         jsr show_title
         jsr screen_on
         jsr install_irq
@@ -227,6 +231,7 @@ clear_bss:
 .include "map.s"
 .include "lesson.s"
 .include "student.s"
+.include "sound.s"
 .include "print.s"
 .include "meteor.s"
 .include "teacher.s"

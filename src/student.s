@@ -1,7 +1,9 @@
 ; Students on disk. Included from main.s.
 ;
 ; The directory is the class list. One SEQ file per student, suffix
-; .TS, 271 bytes (two 1541 blocks). The layout is STU_VER in constants.
+; .TS, 272 bytes (two 1541 blocks). The layout is STU_VER in constants.
+; v1 files (271 bytes) still read: they carry no sound flag, which
+; reads as on, and save back as v2.
 ; Safe save writes NAME.TN, scratches NAME.TS, then renames. It never
 ; sends @0:. On the way in, a .TN with no matching .TS is renamed.
 ; The raster IRQ is off across every IEC call: the scan writes $DC00,
@@ -13,6 +15,7 @@ best_wpm:       .res 64
 best_acc:       .res 64
 stu_keys:       .res 64
 sessions:       .res 2
+sound_on:       .res 1          ; key sounds, 1 on; file index 271
 stu_name:       .res STU_NAME_MAX
 name_len:       .res 1
 stu_on:         .res 1
@@ -30,6 +33,7 @@ dir_len:        .res 1
 dir_quo:        .res 1
 stu_file:       .res 36
 stu_i:          .res 2
+stu_end:        .res 2          ; file size bound for file_more
 disk_err:       .res 1
 disk_code:      .res 1
 pend_name:      .res STU_NAME_MAX
@@ -195,7 +199,7 @@ chrout_io:
         jmp flop_tick
 
 ; stu_ptr: stu_i (A low, X high) selects one file byte.
-; 0-76 are prog_ver through prog_stars. 77-270 are the best block.
+; 0-76 are prog_ver through prog_stars. 77-271 are the best block.
 ; X is kept. The high byte is only 0 or 1.
 stu_ptr:
         cpx #0
@@ -227,17 +231,19 @@ stu_ptr:
         sta ptr + 1
         rts
 
-; file_more: carry set while stu_i still names a byte of the 271.
+; file_more: carry set while stu_i still names a byte of the file.
+; stu_end is the bound: 271 for a v1 read, 272 for v2.
 file_more:
         lda stu_i + 1
-        cmp #1
+        cmp stu_end + 1
         bcc @yes
+        bne @no
         lda stu_i
-        cmp #15                 ; 271 = 256 + 15
-        bcs @no
-@yes:   sec
-        rts
+        cmp stu_end
+        bcc @yes
 @no:    clc
+        rts
+@yes:   sec
         rts
 
 ; times12: A becomes X * 12. X is kept. Used for the name table.
@@ -293,6 +299,7 @@ stu_fresh:
         lda #1
         sta prog_zone
         sta stu_on
+        sta sound_on
         lda #(1 << 0)           ; 1, zone 1 is open
         sta prog_open
         lda #NODE_NONE
@@ -793,12 +800,17 @@ open_data:
 @ok:    clc
         rts
 
-; write_body: 271 bytes, then close so the drive flushes the buffer.
+; write_body: STU_SIZE bytes, then close so the drive flushes the
+; buffer. RAM prog_ver is byte 0, so a v1 load saves back as v2.
 write_body:
         jsr open_data
         bcs @out
         ldx #LFN_DATA
         jsr CHKOUT
+        lda #<STU_SIZE
+        sta stu_end
+        lda #>STU_SIZE
+        sta stu_end + 1
         lda #0
         sta stu_i
         sta stu_i + 1
@@ -830,15 +842,27 @@ write_body:
 @ok:    clc
 @out:   rts
 
-; read_body: version first. A mismatch leaves RAM alone.
+; read_body: version first. v1 (271 bytes, no sound flag) reads with
+; sound on and saves back as v2. Any other version leaves RAM alone.
 read_body:
         jsr chrin_io
         cmp #STU_VER
-        beq @ver
+        beq @v2
+        cmp #STU_VER_V1
+        bne @bad
+        pha
         lda #1
-        sta disk_code
-        sec
-        rts
+        sta sound_on
+        pla
+        lda #<STU_SIZE_V1
+        sta stu_end
+        lda #>STU_SIZE_V1
+        sta stu_end + 1
+        jmp @ver
+@v2:    lda #<STU_SIZE
+        sta stu_end
+        lda #>STU_SIZE
+        sta stu_end + 1
 @ver:   sta prog_ver
         lda #1
         sta stu_i
@@ -865,7 +889,17 @@ read_body:
         sta disk_code
         sec
         rts
-@done:  clc
+@done:  lda #STU_VER
+        sta prog_ver            ; a v1 load is kept as v2 from here
+        lda sound_on
+        beq @off
+        lda #1
+@off:   sta sound_on
+        clc
+        rts
+@bad:   lda #1
+        sta disk_code
+        sec
         rts
 
 ; dir_collect: one pass of "$". .TS names fill the roster. The first

@@ -46,7 +46,7 @@ $(GEN)/metwords.inc: tools/gen_words.py data/words.txt | $(GEN)
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/map.s $(SRC)/lesson.s $(SRC)/meteor.s $(SRC)/teacher.s $(SRC)/student.s $(SRC)/print.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/screen.bin $(GEN)/color_rle.inc $(GEN)/keys.inc $(GEN)/metwords.inc $(GEN)/stops.inc | $(BUILD)
+$(BUILD)/main.o: $(SRC)/main.s $(SRC)/screen.s $(SRC)/keyboard.s $(SRC)/mouse.s $(SRC)/ui.s $(SRC)/map.s $(SRC)/lesson.s $(SRC)/meteor.s $(SRC)/teacher.s $(SRC)/student.s $(SRC)/sound.s $(SRC)/print.s $(SRC)/constants.inc $(GEN)/font.bin $(GEN)/screen.bin $(GEN)/color_rle.inc $(GEN)/keys.inc $(GEN)/metwords.inc $(GEN)/stops.inc | $(BUILD)
 	$(CA65) --cpu 6502 -g -I $(SRC) -o $@ $(SRC)/main.s
 
 $(BUILD)/zone1.o: $(SRC)/zone.s $(SRC)/constants.inc $(GEN)/zone1.bin map.cfg | $(BUILD)

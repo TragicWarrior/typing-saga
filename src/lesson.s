@@ -239,6 +239,7 @@ lesson_type:
         cmp typed_ch
         beq @good
         jsr note_error
+        jsr sfx_gong
         lda les_kind
         cmp #GATE_MOVE
         beq @move
@@ -250,6 +251,7 @@ lesson_type:
         jsr err_on
         jmp @step
 @good:  jsr note_good
+        jsr sfx_clack
 @step:  inc les_pos
         lda les_pos
         cmp les_len
