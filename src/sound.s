@@ -9,25 +9,28 @@ dbg_snd:        .res 1          ; 0 quiet, 1 clack, 2 gong; test hook
 
 .segment "CODE"
 
-; sfx_clack: one noise burst for a correct key. Attack 0, decay 3,
-; sustain 0, release 0: a click with no tail. The envelope bytes are
-; provisional; only the gate and the voice choice are firm.
+; sfx_clack: one noise burst for a correct key. The frequency word is
+; high ($8000, about 2 kHz): at the old $000A the noise crawled at
+; well under a tick a second and the burst died before it moved.
+; Attack 0, decay 2, sustain 0, release 0: a click with no tail. The
+; envelope bytes are provisional; only the gate and the voice choice
+; are firm.
 sfx_clack:
         lda sound_on
         beq @out
         lda #1
         sta dbg_snd
-        lda #$10                ; noise, gate off
+        lda #$80                ; noise, gate off
         sta $d412
-        lda #$0a                ; frequency: the noise period
+        lda #$00                ; frequency $8000, about 2 kHz
         sta $d40e
-        lda #0
+        lda #$80
         sta $d40f
-        lda #$03                ; attack 0, decay 3
+        lda #$02                ; attack 0, decay 2
         sta $d413
         lda #$00                ; sustain 0, release 0
         sta $d414
-        lda #$11                ; gate on
+        lda #$81                ; noise, gate on
         sta $d412
 @out:    rts
 

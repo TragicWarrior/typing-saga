@@ -1,10 +1,13 @@
 ; Map music. Included from main.s. It plays only while the map is up,
 ; on SID voices 1 and 2; voice 3 stays free for the key sounds in
-; sound.s. The tune is original, in C major: a pulse melody on voice
-; 1 over a triangle bass on voice 2, one note every NOTE_FRAMES
-; frames, sixteen steps per pass. Nothing here reads a pot or writes
-; $DC00, and no voice 3 register is touched. The frequency is the
-; hardware one, f = F * f_cpu / 2^24, so A4 = 440 Hz is $1C32.
+; sound.s. The tune is original, in C major: a triangle melody on
+; voice 1 over a triangle bass on voice 2, one note every NOTE_FRAMES
+; frames, sixteen steps per pass. The melody table holds the notes an
+; octave down and music_tick doubles the frequency word, so the flute
+; sounds in its bright register; the bass stays under it. Nothing here
+; reads a pot or writes $DC00, and no voice 3 register is touched.
+; The frequency is the hardware one, f = F * f_cpu / 2^24, so
+; A4 = 440 Hz is $1C32.
 ; The envelope bytes are provisional; only the gate, the voice
 ; choice and the note timing are firm.
 
@@ -18,7 +21,8 @@ music_step:     .res 1          ; 0..15, the step just played
 
 ; One entry per step. E5 G5 E5 C5 / D5 E5 D5 C5 / E5 G5 A5 G5 /
 ; E5 D5 C5 rest. The $00 step rests the voice: the gate byte goes
-; to 0 and the release fades what is left.
+; to 0 and the release fades what is left. music_tick doubles the
+; frequency word, so these sound an octave up, E6 to A6.
 mel_lo:
         .byte $3e,$3c,$3e,$87,$a2,$3e,$a2,$87
         .byte $3e,$3c,$63,$3c,$3e,$a2,$87,$00
@@ -26,8 +30,8 @@ mel_hi:
         .byte $2a,$32,$2a,$21,$25,$2a,$25,$21
         .byte $2a,$32,$38,$32,$2a,$25,$21,$00
 mel_gate:
-        .byte $41,$41,$41,$41,$41,$41,$41,$41
-        .byte $41,$41,$41,$41,$41,$41,$41,$00
+        .byte $11,$11,$11,$11,$11,$11,$11,$11
+        .byte $11,$11,$11,$11,$11,$11,$11,$00
 ; One chord per four steps: C3 G2 A2 C3, low bytes then high
 ; bytes, indexed by step / 4. The bass is written only when a new
 ; chord starts, so its gate holds across the four steps.
@@ -107,10 +111,12 @@ music_tick:
         lda #$00                ; gate off, then the frequency,
         sta $d404               ; then the gate on: a rising edge
         lda mel_lo,x
-        sta $d400
-        lda mel_hi,x
+        asl                     ; double F: the melody sounds an
+        sta $d400               ; octave above the table, in the
+        lda mel_hi,x            ; flute register. A5 x 2 is $70c6,
+        rol                     ; so the word cannot overflow.
         sta $d401
-        lda mel_gate,x          ; $41 a note, $00 a rest
+        lda mel_gate,x          ; $11 a note, $00 a rest
         sta $d404
         txa
         and #$03
