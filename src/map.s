@@ -47,6 +47,7 @@ enter_map:
 leave_map:
         lda #0
         sta walk_on
+        jsr music_stop
         lda map_node
         sta prog_node
         jsr save_face
@@ -66,6 +67,7 @@ leave_map:
 quit_map:
         lda #0
         sta walk_on
+        jsr music_stop
         lda map_node
         sta prog_node
         lda #0
@@ -183,6 +185,7 @@ show_map:
         jsr map_status
         jsr trav_on
         jsr screen_on
+        jsr music_start
         jmp flush_queue
 
 ; map_font_on: screen $8400, font $A000. Sprite 1 is the rabbit outline

@@ -372,6 +372,9 @@ ZONE_MAPS       = 2
 ; One cell step every N frames. Short paths stay quick in the tests.
 WALK_EVERY      = 2
 
+; Map music: one note every N frames, sixteen steps per pass.
+NOTE_FRAMES     = 14
+
 ; Traveller sprite. Slot 1 is frame 0. Slot 2 is frame 1.
 ; On the map the sprite is multicolor: $D025 black, $D026 light red,
 ; $D028 light blue. TRAV_DX / TRAV_UP put its feet on the stop panel.

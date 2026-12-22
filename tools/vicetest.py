@@ -2859,7 +2859,8 @@ def main():
                  "sess_n", "sess_log", "sess_prior", "sess_keys",
                  "sessions", "pc_plain", "stu_name",
                  "les_on", "les_typed", "tod_on", "flop_hold", "flop_seen",
-                 "teach_loaded", "stu_on", "pw_len", "pw_mode"):
+                 "teach_loaded", "stu_on", "pw_len", "pw_mode",
+                 "music_on", "music_step"):
         if name not in lab:
             raise SystemExit("label file has no %s" % name)
     c = consts.load()
@@ -3494,6 +3495,17 @@ def main():
                    vic_color(mon, 0xD025), vic_color(mon, 0xD026),
                    vic_color(mon, 0xD028), vic_color(mon, 0xD02A),
                     chr1 == z1["charset"]))
+        # Map music: the tune runs while the map is up. One note
+        # every NOTE_FRAMES frames, so thirty frames move the step
+        # at least twice. The wait lets show_map finish first.
+        wait_frames(mon, lab, 4)
+        check("music_map_on", mon.peek(lab["music_on"])[0] == 1,
+              "on=%d" % mon.peek(lab["music_on"])[0])
+        step0 = mon.peek(lab["music_step"])[0]
+        wait_frames(mon, lab, 30)
+        step1 = mon.peek(lab["music_step"])[0]
+        check("music_steps", step1 != step0,
+              "step %d -> %d" % (step0, step1))
         sp1 = mon.peek(c["SCREEN"] + 0x3F9)[0]
         sp3 = mon.peek(c["SCREEN"] + 0x3FB)[0]
         rabbit_bin = open(
@@ -3531,9 +3543,22 @@ def main():
         check("map_b",
               mon.peek(lab["screen_id"])[0] == c["SCR_MENU"],
               "id=%d" % mon.peek(lab["screen_id"])[0])
+        check("music_off_map", mon.peek(lab["music_on"])[0] == 0,
+              "on=%d" % mon.peek(lab["music_on"])[0])
         tap(mon, lab, by_name["return"])
         got = wait_sid(mon, lab, c["SCR_MAP"])
         check("map_b_return", got == c["SCR_MAP"], "id=%d" % got)
+        wait_frames(mon, lab, 4)
+        check("music_restarts", mon.peek(lab["music_on"])[0] == 1,
+              "on=%d" % mon.peek(lab["music_on"])[0])
+        # The flag only moves on the settings screen, but the guard
+        # in music_tick stops a tune that is already up. The save
+        # that follows must still carry sound 1.
+        mon.poke_many([(lab["sound_on"], 0)])
+        wait_frames(mon, lab, 4)
+        check("music_flag_off", mon.peek(lab["music_on"])[0] == 0,
+              "on=%d" % mon.peek(lab["music_on"])[0])
+        mon.poke_many([(lab["sound_on"], 1)])
         tap(mon, lab, by_name["Q"])
         got = wait_sid(mon, lab, c["SCR_TITLE"])
         try:
@@ -3779,6 +3804,9 @@ def main():
               and mon.peek(lab["screen_id"])[0] == c["SCR_MAP"],
               "at2=%s toward3=%s id=%d" % (
                   got, went, mon.peek(lab["screen_id"])[0]))
+        # A hop stays on the map, so the tune carries on through it.
+        check("music_hop_on", mon.peek(lab["music_on"])[0] == 1,
+              "on=%d" % mon.peek(lab["music_on"])[0])
         mon.poke_many([(lab["map_node"], l3_i)])
         tap(mon, lab, by_name["return"])
         check("locked_return",
@@ -3809,6 +3837,10 @@ def main():
                   mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021), title,
                   mon.peek(0xD018)[0], mon.peek(0xD01C)[0],
                   vic_color(mon, 0xD028)))
+        # Leaving the map stops the tune, even into a lesson.
+        wait_frames(mon, lab, 3)
+        check("music_lesson_off", mon.peek(lab["music_on"])[0] == 0,
+              "on=%d" % mon.peek(lab["music_on"])[0])
         prompt = peek_chars(mon, cell_addr(
             c, c["HUD_ROW"], c["READY_COL"]), c["READY_LEN"])
         f_cell = by_name["F"]["cells"][0][0]
@@ -3940,6 +3972,9 @@ def main():
               "id=%d bg=%d passed=%d d018=%02x" % (
                   mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021),
                   mon.peek(lab["prog_passed"])[0], mon.peek(0xD018)[0]))
+        wait_frames(mon, lab, 3)
+        check("music_back_on", mon.peek(lab["music_on"])[0] == 1,
+              "on=%d" % mon.peek(lab["music_on"])[0])
         tap(mon, lab, by_name["stop"])
         tap(mon, lab, by_name["cud"])
         tap(mon, lab, by_name["return"])

@@ -161,6 +161,7 @@ main_loop:
         jsr poll_pass
         jsr poll_lesson
         jsr poll_meteor
+        jsr music_tick
         lda q_r
         cmp q_w
         beq main_loop
@@ -232,6 +233,7 @@ clear_bss:
 .include "lesson.s"
 .include "student.s"
 .include "sound.s"
+.include "music.s"
 .include "print.s"
 .include "meteor.s"
 .include "teacher.s"

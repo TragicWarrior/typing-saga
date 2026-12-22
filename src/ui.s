@@ -232,12 +232,18 @@ mark_ptr:
 @nc:    rts
 
 ; flush_queue: drop events that belonged to the screen we just left.
+; The map music is the one sound tied to a screen: any other screen
+; stops it, so a hop or a zone switch, which stay on the map, do not.
 flush_queue:
         sei
         lda q_w
         sta q_r
         cli
-        rts
+        lda screen_id
+        cmp #SCR_MAP
+        beq @out
+        jsr music_stop
+@out:   rts
 
 show_title:
         jsr screen_off
