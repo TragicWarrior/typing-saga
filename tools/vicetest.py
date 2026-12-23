@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import consts
 import gen_lessons
 import gen_map
+import gen_words
 import glyphs
 import keys
 import student
@@ -824,6 +825,106 @@ def check_student_disk(disk, lab, c, by_name, check):
           '"ada.ts"' in done and '"ada.tn"' not in done, done[-300:])
 
 
+def check_unlock(disk, lab, c, by_name, check):
+    """A save that passed every Top Ridge stop opens Sand Dunes at login.
+
+    The file is v1, the old 271-byte shape: zone 2 fully passed, zone 3
+    not open. Login reads it, marks zone 3 open in memory, and leaves
+    the file's version and size alone — no migration is written back.
+    Start then loads zone 2, and its tunnel lists all three zones.
+    """
+    rdisk = os.path.join(ROOT, "build", "unlock.d64")
+    shutil.copyfile(disk, rdisk)
+
+    def c1541(args):
+        return subprocess.run(
+            ["c1541", rdisk] + args, capture_output=True, text=True)
+
+    def put_file(diskname, data):
+        blob = os.path.join(ROOT, "build", "ul-" + diskname.lower())
+        with open(blob, "wb") as fh:
+            fh.write(data)
+        r = c1541(["-write", blob, diskname.lower() + ",s"])
+        assert r.returncode == 0, "write %s %s" % (
+            diskname, r.stderr.strip())
+
+    # A clean student set, then one old-shaped file. c1541 -write takes
+    # a local file then the on-disk name with an ,s type suffix.
+    for ent in student.entries(open(rdisk, "rb").read()):
+        top = ent["name"].upper()
+        if (top.endswith(".TS") or top.endswith(".TN")
+                or top.endswith(".PW")):
+            c1541(["-delete", ent["name"].lower()])
+    gus = {
+        "ver": 1, "layout": 0, "zone": 2, "node": 0xFF, "open": 3,
+        "passed": [7, 7, 0, 0, 0, 0, 0, 0],
+        "stars": [0] * 64, "wpm": [0] * 64, "acc": [0] * 64,
+        "keys": [0] * 64, "sessions": 0,
+    }
+    put_file("GUS.TS", student.encode(gus))
+
+    z2 = gen_map.build(os.path.join(ROOT, "maps", "zone2.txt"))
+    z2_start_i, z2_start = node_named(z2, gen_map.START)
+    z2_tun_i, _z2_tun = node_named(z2, gen_map.TUNNEL)
+
+    with Emulator(rdisk) as mon:
+        ready = wait_ready(mon, lab)
+        if ready is not True:
+            check("ul_boot", False, str(ready))
+            return
+        tap(mon, lab, by_name["return"])
+        check("ul_role",
+              mon.peek(lab["screen_id"])[0] == c["SCR_ROLE"],
+              "id=%d" % mon.peek(lab["screen_id"])[0])
+        tap(mon, lab, by_name["return"])
+        gus = peek_chars(mon, cell_addr(
+            c, c["WHO_ROW0"], c["MENU_ITEM_COL"]), 3)
+        check("ul_who",
+              mon.peek(lab["screen_id"])[0] == c["SCR_WHO"] and gus == b"GUS",
+              "id=%d %r" % (mon.peek(lab["screen_id"])[0], gus))
+        tap(mon, lab, by_name["return"])
+        check("ul_open",
+              mon.peek(lab["screen_id"])[0] == c["SCR_MENU"]
+              and mon.peek(lab["prog_zone"])[0] == 2
+              and mon.peek(lab["prog_open"])[0] == 7,
+              "id=%d zone=%d open=%d" % (
+                  mon.peek(lab["screen_id"])[0],
+                  mon.peek(lab["prog_zone"])[0],
+                  mon.peek(lab["prog_open"])[0]))
+
+        # The migrated save plays on: Start loads zone 2, and its
+        # tunnel now offers Sand Dunes. Neither path saves.
+        tap(mon, lab, by_name["return"])
+        if not wait_settled_map(
+                mon, lab, c, 2, z2["name"], z2_start_i, z2_start):
+            check("ul_zone2", False, "zone 2 did not settle")
+        mon.poke_many([(lab["map_node"], z2_tun_i)])
+        tap(mon, lab, by_name["return"])
+        tid = wait_sid(mon, lab, c["SCR_TUNNEL"], timeout=15)
+        dunes = peek_chars(
+            mon, cell_addr(c, c["MENU_ITEM2_ROW"], c["MENU_ITEM_COL"]),
+            c["ZONE3_NAME_LEN"])
+        check("ul_tunnel",
+              tid == c["SCR_TUNNEL"]
+              and dunes == b"SAND DUNES"
+              and mon.peek(lab["menu_sel"])[0] == 0,
+              "id=%d %r sel=%d" % (
+                  tid, dunes, mon.peek(lab["menu_sel"])[0]))
+        tap(mon, lab, by_name["B"])
+
+    time.sleep(0.5)
+    try:
+        raw = student.read_named(rdisk, "GUS.TS")
+        got = student.decode(raw)
+    except (SystemExit, ValueError) as exc:
+        check("ul_file", False, str(exc))
+        return
+    check("ul_file",
+          len(raw) in (student.STU_SIZE_V1, student.STU_SIZE_V1 + 2)
+          and got["ver"] == 1 and got["open"] == 3,
+          "len=%d ver=%d open=%d" % (len(raw), got["ver"], got["open"]))
+
+
 def wait_sid(mon, lab, sid, timeout=15):
     """Poll until screen_id matches. Returns the last id seen."""
     deadline = time.time() + timeout
@@ -1433,7 +1534,8 @@ def review_rows_expected(c, got):
     zones, nothing past REV_LAST_ROW."""
     out = []
     row = c["REV_TOP_ROW"]
-    for zi, name in enumerate(("zone1", "zone2")):
+    for zi in range(c["ZONE_MAPS"]):
+        name = "zone%d" % (zi + 1)
         built = gen_map.build(os.path.join(ROOT, "maps", name + ".txt"))
         scored = sorted(
             (n for n in built["nodes"]
@@ -1478,7 +1580,7 @@ def review_rows_expected(c, got):
     return out
 
 
-def teacher_page_expected(got, name):
+def teacher_page_expected(c, got, name):
     """The printed student page, as VICE's ascii driver writes it: the
     header, one block per zone with passed stops (the label padded to
     ten, three star marks, best WPM and accuracy), and the PASSED total.
@@ -1493,7 +1595,8 @@ def teacher_page_expected(got, name):
     ]
     total = 0
     any_zone = False
-    for zi, zname in enumerate(("zone1", "zone2")):
+    for zi in range(c["ZONE_MAPS"]):
+        zname = "zone%d" % (zi + 1)
         built = gen_map.build(os.path.join(ROOT, "maps", zname + ".txt"))
         scored = sorted(
             (n for n in built["nodes"]
@@ -1669,7 +1772,7 @@ def check_teacher_review(disk, lab, c, by_name, check):
         ptext = praw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         check("tprint_page",
               ptext.decode("latin1").strip("\n")
-              == teacher_page_expected(got, name).strip("\n"),
+              == teacher_page_expected(c, got, name).strip("\n"),
               repr(praw[:400]))
 
     # No printer: the same click says NO PRINTER in red.
@@ -1884,12 +1987,15 @@ def check_teacher_play(disk, lab, c, by_name, check):
         return
     z1 = gen_map.build(os.path.join(ROOT, "maps", "zone1.txt"))
     z2 = gen_map.build(os.path.join(ROOT, "maps", "zone2.txt"))
+    z3 = gen_map.build(os.path.join(ROOT, "maps", "zone3.txt"))
     start_i, start_node = node_named(z1, gen_map.START)
     game_i, _game = node_named(z1, gen_map.GAME)
     tun_i, _tun = node_named(z1, gen_map.TUNNEL)
     gate1_i, _g1 = node_named(z1, gen_map.GATE)
     z2_start_i, _z2s = node_named(z2, gen_map.START)
+    z2_tun_i, _z2t = node_named(z2, gen_map.TUNNEL)
     gate2_i, _g2 = node_named(z2, gen_map.GATE)
+    z3_start_i, _z3s = node_named(z3, gen_map.START)
     play_open = (1 << c["ZONE_MAPS"]) - 1
     all_passed = c["PLAY_ALL_PASSED"]
     def disk_state():
@@ -1997,17 +2103,22 @@ def check_teacher_play(disk, lab, c, by_name, check):
         check("tplay_gate_z1", got == tun_i,
               "node=%s want=%d" % (got, tun_i))
 
-        # The tunnel lists both open zones; zone 2 then loads.
+        # The tunnel lists all three open zones; zone 2 then loads.
         if got == tun_i:
             tap(mon, lab, by_name["return"])
             zone2_item = peek_chars(
                 mon, cell_addr(c, c["MENU_ITEM1_ROW"], c["MENU_ITEM_COL"]),
                 c["ZONE2_NAME_LEN"])
-            check("tplay_tunnel_both",
+            zone3_item = peek_chars(
+                mon, cell_addr(c, c["MENU_ITEM2_ROW"], c["MENU_ITEM_COL"]),
+                c["ZONE3_NAME_LEN"])
+            check("tplay_tunnel_zones",
                   zone2_item == z2["name"].encode()
+                  and zone3_item == z3["name"].encode()
                   and mon.peek(lab["prog_open"])[0] == play_open,
-                  "%r open=%d" % (
-                      zone2_item, mon.peek(lab["prog_open"])[0]))
+                  "%r %r open=%d" % (
+                      zone2_item, zone3_item,
+                      mon.peek(lab["prog_open"])[0]))
             tap(mon, lab, by_name["cud"])
             tap(mon, lab, by_name["return"])
             sid = wait_sid(mon, lab, c["SCR_MAP"], timeout=30)
@@ -2030,6 +2141,21 @@ def check_teacher_play(disk, lab, c, by_name, check):
                   and back == c["SCR_MAP"],
                   "node=%s want=%d enter=%s back=%s" % (
                       got, gate2_i, gid, back))
+            # And from zone 2's tunnel, zone 3 loads at its start.
+            got = walk_nodes(mon, lab, by_name, z2, gate2_i, z2_tun_i)
+            if got == z2_tun_i:
+                tap(mon, lab, by_name["return"])
+                tap(mon, lab, by_name["cud"])
+                tap(mon, lab, by_name["cud"])
+                tap(mon, lab, by_name["return"])
+                sid = wait_sid(mon, lab, c["SCR_MAP"], timeout=30)
+                check("tplay_tunnel_z3",
+                      sid == c["SCR_MAP"]
+                      and mon.peek(lab["prog_zone"])[0] == 3
+                      and mon.peek(lab["map_node"])[0] == z3_start_i,
+                      "id=%d zone=%d node=%s" % (
+                          sid, mon.peek(lab["prog_zone"])[0],
+                          mon.peek(lab["map_node"])[0]))
 
         # BACK from the map returns to the home screen, not the student menu.
         tap(mon, lab, by_name["B"])
@@ -2348,6 +2474,8 @@ def check_teacher_reset(disk, lab, c, by_name, check):
         click_rc(mon, c["RCONF_ROW_NO"], c["MENU_ITEM_COL"])
         if not need(c["SCR_RACT"], "ract"):
             return
+        # RS.TS has only 3 of TOP RIDGE's stops passed, so the load-time
+        # migration (needs all 7) leaves the open bits alone.
         rs_ok("rs_no_file")
 
         # rs_clear: clear -> confirm -> Yes -> the review says DONE, k=1 zeroed.
@@ -2847,13 +2975,76 @@ def check_back_items(disk, lab, c, by_name, check):
                   sid, role_ok, who_ok, menu_ok))
 
 
+def check_static(check, built):
+    """Zone-3 checks that need no emulator: drill text, word lists, and
+    the packed zone files."""
+    check("z3_pairs",
+          gen_lessons.PAIRS[3] == ("vm", "c,", "x.", "z/")
+          and gen_lessons.C64_PINKY[3] == "z/"
+          and gen_lessons.GATE_PINKY[3] == "z",
+          "pairs=%r pinky=%r gate=%r" % (
+              gen_lessons.PAIRS[3], gen_lessons.C64_PINKY[3],
+              gen_lessons.GATE_PINKY[3]))
+
+    # Every character of every zone-3 lesson must be typeable on both
+    # layouts, and the drills and the words are shared: the same keys
+    # mean the same plain characters, so the text cannot differ.
+    tables = keys.matrix_tables(built["keys"], built["c"])
+    plain = {"pc": set(tables["pc_plain"]), "c64": set(tables["c64_plain"])}
+    typeable = True
+    shared = True
+    letters = gen_lessons.letters_for(3)
+    word_letters = True
+    for ident, _flags, pc, c64 in gen_lessons.lesson_strings(3):
+        for layout, text in (("pc", pc), ("c64", c64)):
+            if any(ord(ch) not in plain[layout] for ch in text):
+                typeable = False
+        if ident in (1, 2, 3, 4) and pc != c64:
+            shared = False
+        if ident == 5 and any(
+                ch.isalpha() and ch not in letters for ch in pc):
+            word_letters = False
+    check("z3_chars", typeable, "a lesson key is untypeable")
+    check("z3_drills_shared", shared, "zone-3 drill text differs by layout")
+    check("z3_words_letters", word_letters,
+          "lesson 5 uses a letter zone 3 has not taught")
+
+    # The meteor blob: 8 to CAP words, 4 to 7 characters, every letter
+    # taught so far, and the zone file carries exactly this blob.
+    blob = gen_words.z3_blob()
+    count = blob[0]
+    at = 1
+    words = []
+    for _ in range(count):
+        ln = blob[at]
+        words.append(blob[at + 1:at + 1 + ln].decode("ascii"))
+        at += 1 + ln
+    check("z3_met_words",
+          8 <= count <= gen_words.CAP and at == len(blob)
+          and all(4 <= len(w) <= 7 for w in words)
+          and all(set(w) <= gen_words.Z3 for w in words),
+          "n=%d" % count)
+    z3bin = open(os.path.join(ROOT, "src", "gen", "zone3.bin"), "rb").read()
+    off = z3bin[12] + 256 * z3bin[13]
+    check("z3_met_blob",
+          off > 0 and z3bin[off:] == blob,
+          "off=%d same=%s" % (off, z3bin[off:] == blob))
+    z1bin = open(os.path.join(ROOT, "src", "gen", "zone1.bin"), "rb").read()
+    z2bin = open(os.path.join(ROOT, "src", "gen", "zone2.bin"), "rb").read()
+    check("z12_met",
+          z1bin[12] == 0 and z1bin[13] == 0
+          and z2bin[12] == 0 and z2bin[13] == 0,
+          "z1=%02x%02x z2=%02x%02x" % (
+              z1bin[12], z1bin[13], z2bin[12], z2bin[13]))
+
+
 def main():
     disk, lbl_path = sys.argv[1], sys.argv[2]
     lab = labels(lbl_path)
     for name in ("ready", "layout_mode", "frames", "dbg_row", "dbg_col",
                  "dbg_shift", "screen_id", "menu_sel", "dbg_mouse",
                  "mouse_x", "mouse_y", "map_node", "prog_zone",
-                 "prog_passed", "dbg_pass", "dbg_stars",
+                 "prog_open", "prog_passed", "dbg_pass", "dbg_stars",
                  "sess_gross", "sess_net", "sess_acc", "sess_stars",
                  "les_errors", "dbg_time", "dbg_secs", "name_len",
                  "sess_n", "sess_log", "sess_prior", "sess_keys",
@@ -2893,6 +3084,9 @@ def main():
         check("teacher_pw_py", True)
     except SystemExit as exc:
         check("teacher_pw_py", False, str(exc))
+        return 1
+    check_static(check, built)
+    if fails:
         return 1
 
     with Emulator(disk, printer=True) as mon:
@@ -3460,6 +3654,10 @@ def main():
         gate_i, _gate = node_named(z1, gen_map.GATE)
         z2_start_i, z2_start = node_named(z2, gen_map.START)
         z2_tun_i, _z2_tun = node_named(z2, gen_map.TUNNEL)
+        gate2_i, _z2_gate = node_named(z2, gen_map.GATE)
+        z3 = gen_map.build(os.path.join(ROOT, "maps", "zone3.txt"))
+        z3_start_i, z3_start = node_named(z3, gen_map.START)
+        z3_tun_i, _z3_tun = node_named(z3, gen_map.TUNNEL)
         name_col = (40 - len(z1["name"])) // 2
         zone_name = peek_chars(mon, cell_addr(c, 0, name_col), len(z1["name"]))
         sx = mon.peek(0xD002)[0]
@@ -4298,12 +4496,88 @@ def main():
         check("tunnel_b",
               mon.peek(lab["screen_id"])[0] == c["SCR_MAP"],
               "id=%d" % mon.peek(lab["screen_id"])[0])
+
+        # Zone 3, reached the way a player reaches it: the zone-1 tunnel
+        # offers TOP RIDGE, its gate pass opens SAND DUNES, and that
+        # tunnel lists all three zones. HOME MEADOW (sel 0) comes back.
+        tap(mon, lab, by_name["return"])
+        tid = wait_sid(mon, lab, c["SCR_TUNNEL"], timeout=15)
+        check("z3_tunnel_two", tid == c["SCR_TUNNEL"], "id=%d" % tid)
+        tap(mon, lab, by_name["cud"])
+        tap(mon, lab, by_name["return"])
+        if not wait_settled_map(
+                mon, lab, c, 2, z2["name"], z2_start_i, z2_start):
+            check("z3_via_z2", False, "zone 2 did not settle")
+        mon.poke_many([
+            (lab["prog_passed"] + 1, 6),
+            (lab["map_node"], gate2_i),
+            (lab["dbg_stars"], 1),
+            (lab["dbg_pass"], 1),
+        ])
+        if not wait_settled_map(
+                mon, lab, c, 3, z3["name"], z3_start_i, z3_start):
+            check("zone3", False, "zone 3 did not settle")
+        z3_col = (40 - len(z3["name"])) // 2
+        dunes = peek_chars(mon, cell_addr(c, 0, z3_col), len(z3["name"]))
+        sx = mon.peek(0xD002)[0]
+        sy = mon.peek(0xD003)[0]
+        sh = mon.peek(0xD010)[0]
+        want_x, want_y, want_hi = trav_pos(c, z3_start)
+        chr3 = bytes(mon.peek(c["MAP_FONT"], 2048))
+        check("zone3",
+              mon.peek(lab["prog_zone"])[0] == 3
+              and mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
+              and vic_color(mon, 0xD021) == z3["bg"]
+              and dunes == z3["name"].encode()
+              and mon.peek(lab["map_node"])[0] == z3_start_i
+              and sx == want_x and sy == want_y and (sh & 2) == want_hi
+              and (mon.peek(0xD018)[0] & 0xFE) == c["MAP_D018"]
+              and chr3 == z3["charset"]
+              and mon.peek(lab["prog_open"])[0] == 7
+              and mon.peek(lab["prog_passed"] + 1)[0] == 7,
+              "zone=%d bg=%d %r node=%d open=%d p1=%d d018=%02x chr=%s" % (
+                  mon.peek(lab["prog_zone"])[0], vic_color(mon, 0xD021),
+                  dunes, mon.peek(lab["map_node"])[0],
+                  mon.peek(lab["prog_open"])[0],
+                  mon.peek(lab["prog_passed"] + 1)[0],
+                  mon.peek(0xD018)[0], chr3 == z3["charset"]))
+        check("shot_zone3", shot(mon, os.path.join(shots, "12_zone3.png")))
+
+        # Zone 3's own tunnel: three zones plus Back, sel 0.
+        mon.poke_many([(lab["map_node"], z3_tun_i)])
+        tap(mon, lab, by_name["return"])
+        tid = wait_sid(mon, lab, c["SCR_TUNNEL"], timeout=15)
+        meadow = peek_chars(
+            mon, cell_addr(c, c["MENU_ITEM0_ROW"], c["MENU_ITEM_COL"]),
+            c["ZONE1_NAME_LEN"])
+        ridge_item = peek_chars(
+            mon, cell_addr(c, c["MENU_ITEM1_ROW"], c["MENU_ITEM_COL"]),
+            c["ZONE2_NAME_LEN"])
+        dunes_item = peek_chars(
+            mon, cell_addr(c, c["MENU_ITEM2_ROW"], c["MENU_ITEM_COL"]),
+            c["ZONE3_NAME_LEN"])
+        check("tunnel_all3",
+              tid == c["SCR_TUNNEL"]
+              and meadow == b"HOME MEADOW"
+              and ridge_item == b"TOP RIDGE"
+              and dunes_item == z3["name"].encode()
+              and mon.peek(lab["menu_sel"])[0] == 0,
+              "id=%d %r %r %r sel=%d" % (
+                  tid, meadow, ridge_item, dunes_item,
+                  mon.peek(lab["menu_sel"])[0]))
+        tap(mon, lab, by_name["return"])
+        if not wait_settled_map(
+                mon, lab, c, 1, z1["name"], z1["start"], start):
+            check("z3_tunnel_home", False, "zone 1 did not settle")
         check_report(mon, lab, c, by_name, check)
 
     check_report_file(check)
     if not fails:
         time.sleep(0.5)
         check_student_disk(disk, lab, c, by_name, check)
+    if not fails:
+        time.sleep(0.5)
+        check_unlock(disk, lab, c, by_name, check)
     if not fails:
         time.sleep(0.5)
         check_meteor(disk, lab, c, by_name, check)

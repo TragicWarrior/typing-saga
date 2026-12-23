@@ -7,6 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "src", "gen", "metwords.inc")
 Z1 = set("asdfjkl")
 Z2 = Z1 | set("qwertyuiop")
+Z3 = Z2 | set("zxcvbnm")
 CAP = 24
 
 
@@ -39,6 +40,22 @@ def emit(label, words):
     for word in words:
         lines.append('    .byte %d, "%s"\n' % (len(word), word))
     return "".join(lines)
+
+
+def z3_blob():
+    """Zone 3's meteor words, in the zone file instead of metwords.inc.
+
+    One count byte, then one (length byte + chars) record per word —
+    the same shape as the metwords.inc tables, so the 6502 walk is the
+    same. gen_map.py stores this after the lesson text and writes its
+    offset into map header bytes 12 and 13.
+    """
+    words = pick(load(), Z3, 4, 7)
+    out = bytearray([len(words)])
+    for word in words:
+        out.append(len(word))
+        out += word.encode("ascii")
+    return bytes(out)
 
 
 def main():

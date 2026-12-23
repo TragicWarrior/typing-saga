@@ -313,8 +313,9 @@ ST_PLAY_LEN     = 12
 ST_QUIT_COL     = 32
 ST_QUIT_LEN     = 6
 
-; Module ids for load_module. X = prog_zone selects a zone file,
-; so zone 1 is module 1.
+; Module ids for load_module. Zones 1 and 2 line up with their ids,
+; but zone 3 does not: id 3 is the Home Meadow charset, so loader.s
+; looks the module up from the zone number instead.
 MOD_MAIN        = 0
 MOD_ZONE1       = 1
 MOD_ZONE2       = 2
@@ -322,6 +323,8 @@ MOD_CHR1        = 3
 MOD_CHR2        = 4
 MOD_TEACH       = 5
 MOD_SPRITE      = 6
+MOD_ZONE3       = 7
+MOD_CHR3        = 8
 
 ; Map screen: font at $A000. Every other screen stores D018_VALUE.
 MAP_D018        = $18
@@ -334,6 +337,7 @@ LOAD_MODULE     = $C003
 ; bytes, then 1000 screen bytes, 1000 colour bytes, then nodes.
 ;   header +0 zone, +1 bg, +2 mc1, +3 mc2, +4 node count,
 ;   +5 start node, +6 stop count, +8 route offset from MAP_BASE.
+;   +12/+13 meteor-word blob offset (zone 3 only, 0 elsewhere).
 ; A node is 18 bytes:
 ;   +0 type, +1 col, +2 row, +3 pass index ($FF if none),
 ;   +4 lesson number, +5 four neighbours, +9 four route indexes,
@@ -367,7 +371,7 @@ DIR_RIGHT       = 3
 ; How many zones have a map file. A later zone can be "open" and
 ; still have nothing to load.
 ZONE_MAX        = 8
-ZONE_MAPS       = 2
+ZONE_MAPS       = 3
 
 ; One cell step every N frames. Short paths stay quick in the tests.
 WALK_EVERY      = 2
@@ -430,6 +434,7 @@ TUN_COL         = 17
 TUN_LEN         = 6
 ZONE1_NAME_LEN  = 11
 ZONE2_NAME_LEN  = 9
+ZONE3_NAME_LEN  = 10
 
 ; Progress RAM, shaped for the stage-4 student file.
 ;   prog_ver +0  version (PROG_FILE_VER)
@@ -445,17 +450,22 @@ PROG_STARS_OFF  = 13
 ; Stops per zone: prog_passed and the score tables are indexed by a flat
 ; k = zone * STOPS_PER_ZONE + stop.
 STOPS_PER_ZONE  = 8
+; Every zone has exactly seven scored stops (five lessons, the game,
+; the gate); the eighth block byte is padding. A zone counts as fully
+; passed at STOPS_SCORED. gen_map.check enforces the seven.
+STOPS_SCORED    = 7
 ; Teacher play: every stop in the zone is open. 8 is past the last
 ; pass index, so a stop never matches prog_passed and the frontier
 ; never advances. prog_open opens every zone that has a map file.
 PLAY_ALL_PASSED = 8
-PLAY_OPEN_ZONES = (1 << ZONE_MAPS) - 1    ; 3, zones 1 and 2
+PLAY_OPEN_ZONES = (1 << ZONE_MAPS) - 1    ; 7, zones 1 to 3
 
 ; Lesson text lives in the zone image. Header bytes 10 and 11 are the
 ; directory's offset from MAP_BASE. A drill holds the cursor on a wrong
 ; key. The gate moves on, and it also ends at GATE_SECS. LES_W is 32 so
 ; the column is the low five bits. A string is at most 240 characters.
 MAP_LES         = 10
+MAP_MET         = 12
 LES_REC         = 10
 LES_FLAG_GATE   = 1
 DRILL_HOLD      = 1
@@ -768,8 +778,10 @@ MET_CANNON      = 22
 MET_BLAST_N     = 20
 MET_Z1_QUOTA    = 8
 MET_Z2_QUOTA    = 10
+MET_Z3_QUOTA    = 12
 MET_Z1_EVERY    = 36
 MET_Z2_EVERY    = 24
+MET_Z3_EVERY    = 18
 MET_TITLE_COL   = 13
 MET_TITLE_LEN   = 13
 MET_ZONE_COL    = 33

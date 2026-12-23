@@ -3,7 +3,7 @@
 ; A zone file unpacks at MAP_BASE. Its charset unpacks at MAP_FONT.
 ; The traveller (sprite 1) walks the graph one metatile at a time.
 ; Stops open in order. The status bar names the stop and its stars.
-; Tunnel names match the name line in maps/zone1.txt and zone2.txt.
+; Tunnel names match the name line in the maps/zoneN.txt files.
 
 .segment "RODATA"
 
@@ -22,6 +22,22 @@ zone_nm1:
         .byte "HOME MEADOW"
 zone_nm2:
         .byte "TOP RIDGE"
+zone_nm3:
+        .byte "SAND DUNES"
+; The tunnel and the teacher screens walk these tables. Index by
+; zone number minus one.
+zone_lo:
+        .byte <zone_nm1, <zone_nm2, <zone_nm3
+zone_hi:
+        .byte >zone_nm1, >zone_nm2, >zone_nm3
+zone_len:
+        .byte ZONE1_NAME_LEN, ZONE2_NAME_LEN, ZONE3_NAME_LEN
+; Zone number to module id. The id is not the zone number: module 3
+; is the Home Meadow charset, so the lookup is the table's job.
+zone_mod:
+        .byte MOD_ZONE1, MOD_ZONE2, MOD_ZONE3
+zone_chr:
+        .byte MOD_CHR1, MOD_CHR2, MOD_CHR3
 st_start:
         .byte "START"
 st_tunnel = tun_title
@@ -79,8 +95,9 @@ quit_map:
 
 ; teach_play_start: the teacher plays any lesson, no gates. Every stop in
 ; every zone is open (passed index 8 is past the last stop, so the
-; frontier never advances), both zones are reachable, and nothing is
-; saved: stu_on stays 0, so leave_map's stu_save is a no-op. BACK from
+; frontier never advances), every zone with a map is reachable, and
+; nothing is saved: stu_on stays 0, so leave_map's stu_save is a
+; no-op. BACK from
 ; the map returns to the teacher home (see leave_map).
 teach_play_start:
         jsr stu_fresh           ; clears stars/bests, zone 1, node none
@@ -130,19 +147,19 @@ load_zone:
         bcs @out
         jsr disk_show
         jsr iec_off
-        ldx prog_zone
+        ; Zone 1 to ZONE_MAPS, so the table is at label minus one.
+        ldy prog_zone
+        lda zone_mod-1,y
+        tax
         jsr LOAD_MODULE
         ; load_module ends with cli. The raster enable is still off,
         ; and the second file should see the same quiet bus.
         sei
         ; The charset is its own module and unpacks at $A000.
-        lda prog_zone
-        cmp #1
-        bne @chr2
-        ldx #MOD_CHR1
-        bne @loadc
-@chr2:  ldx #MOD_CHR2
-@loadc: jsr LOAD_MODULE
+        ldy prog_zone
+        lda zone_chr-1,y
+        tax
+        jsr LOAD_MODULE
         sei
         lda prog_zone
         sta zone_loaded
@@ -1407,42 +1424,34 @@ show_tunnel:
         lda #0
         sta menu_count
         sta menu_sel
-        lda prog_open
-        and #(1 << 0)           ; 1, zone 1
-        beq @zone2
-        lda #1
-        sta tunnel_id
-        lda #<zone_nm1
-        sta menu_lo
-        lda #>zone_nm1
-        sta menu_hi
-        lda #ZONE1_NAME_LEN
-        sta menu_len
-        lda #MENU_ITEM0_ROW
-        sta menu_row
-        lda #MENU_ITEM_COL
-        sta menu_col
-        inc menu_count
-@zone2: lda prog_open
-        and #(1 << 1)           ; 2, zone 2
-        beq @backit
-        ldy menu_count
-        lda #2
+        sta tmp                 ; zone index, 0-based
+@zone:  ldx tmp
+        cpx #ZONE_MAPS
+        bcs @backit
+        lda bit_tab,x
+        and prog_open
+        beq @next
+        ldy menu_count          ; y = the menu item index
+        txa
+        clc
+        adc #1                  ; the zone number
         sta tunnel_id,y
-        lda #<zone_nm2
+        lda zone_lo,x
         sta menu_lo,y
-        lda #>zone_nm2
+        lda zone_hi,x
         sta menu_hi,y
-        lda #ZONE2_NAME_LEN
+        lda zone_len,x
         sta menu_len,y
-        lda #MENU_ITEM0_ROW
-        cpy #0
-        beq @row
-        lda #MENU_ITEM1_ROW
-@row:   sta menu_row,y
+        tya
+        asl                     ; two rows per item
+        clc
+        adc #MENU_ITEM0_ROW
+        sta menu_row,y
         lda #MENU_ITEM_COL
         sta menu_col,y
         inc menu_count
+@next:  inc tmp
+        jmp @zone
 @backit: ldy menu_count
         lda #<ui_back
         sta menu_lo,y

@@ -238,6 +238,50 @@ def pine():
     ])
 
 
+def cactus1():
+    """A barrel cactus: one lobe with a ridge, for the desert B."""
+    return from_rows([
+        "........",
+        "...kk...",
+        "..kcck..",
+        "..kwck..",
+        ".kkcck..",
+        "kckcck..",
+        "kcccck..",
+        "kcccck..",
+        "kckcck..",
+        "kkkcck..",
+        "..kcck..",
+        "..kcck..",
+        "..kcck..",
+        "..kcck..",
+        "..kkkk..",
+        "........",
+    ])
+
+
+def cactus2():
+    """A columnar cactus with two arms, for the desert T."""
+    return from_rows([
+        "........",
+        "...kk...",
+        "..kcck..",
+        "..kwck..",
+        "..kcck.k",
+        "..kccckk",
+        "..kcccck",
+        ".kkcccck",
+        "kckckkkk",
+        "kcccck..",
+        "kcccck..",
+        "kckcck..",
+        "kkkcck..",
+        "..kcck..",
+        "..kkkk..",
+        "........",
+    ])
+
+
 def _art(text, width, height):
     """Rows of an MC picture. Every row is the same width."""
     rows = [r for r in text.split("\n") if r != ""]
@@ -486,6 +530,35 @@ def peak():
         for x in range(w):
             if px[y][x] == "c" and y < 9 + (x % 3):
                 px[y][x] = "w"
+    return _split4(_outline_block(px))
+
+
+def dune():
+    """2x2-metatile dune: a broad, low mound, white crest, dark ripples.
+
+    The desert maps use this for H. The body is the cell colour, so the
+    dune sits in the sand's own palette instead of the hill's green.
+    """
+    w, h = 16, 32
+    px = [["."] * w for _ in range(h)]
+    top = 12
+    span = h - top - 2
+    for y in range(top, h - 2):
+        t = (y - top) / float(span)
+        half = 1.5 + t * 6.3
+        for x in range(w):
+            if abs(x - 7.5) <= half:
+                px[y][x] = "c"
+    # Crest: the top rows of the body are the white sand edge.
+    for y in range(top, top + 3):
+        for x in range(w):
+            if px[y][x] == "c":
+                px[y][x] = "w"
+    # Wind ripples on the lower flank.
+    for (x, y) in ((9, 20), (10, 20), (7, 24), (8, 24), (9, 24),
+                   (11, 27), (4, 28), (5, 28)):
+        if px[y][x] == "c":
+            px[y][x] = "k"
     return _split4(_outline_block(px))
 
 
@@ -762,6 +835,7 @@ def build(layout, colours, style):
 
     style meadow uses bush, tree, hill, and fort.
     style ridge uses pine, boulder groups, peak, and tower for the same letters.
+    style desert uses the two cacti, the dune, and tower for the same letters.
     Panels are baked in their open colours. Progress only rewrites colour RAM.
     """
     W, H = 160, 200
@@ -777,6 +851,9 @@ def build(layout, colours, style):
         big = {"H": peak(), "X": tower()}
         for group in _groups(grid, "T"):
             rocks.update(boulder_tiles(group))
+    elif style == "desert":
+        small = {"B": cactus1, "T": cactus2, "F": flowers}
+        big = {"H": dune(), "X": tower()}
     elif style == "meadow":
         small = {"B": bush, "T": tree, "F": flowers}
         big = {"H": big_hill(), "X": fort()}
@@ -1307,11 +1384,12 @@ def save_png(path, layout, colours, style, name, regs, status="START"):
 
 
 def main():
-    """Write build/shots/zone1-art.png and zone2-art.png."""
+    """Write build/shots/zoneN-art.png for every zone."""
     import gen_map
     shot_dir = os.path.join(ROOT, "build", "shots")
     os.makedirs(shot_dir, exist_ok=True)
-    for zone, fname in ((1, "zone1-art.png"), (2, "zone2-art.png")):
+    for zone, fname in ((1, "zone1-art.png"), (2, "zone2-art.png"),
+                        (3, "zone3-art.png")):
         path = os.path.join(ROOT, "maps", "zone%d.txt" % zone)
         built = gen_map.build(path)
         regs = {

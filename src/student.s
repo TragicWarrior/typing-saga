@@ -849,8 +849,9 @@ read_body:
         cmp #STU_VER
         beq @v2
         cmp #STU_VER_V1
-        bne @bad
-        pha
+        beq @v1
+        jmp @bad
+@v1:    pha
         lda #1
         sta sound_on
         pla
@@ -895,7 +896,19 @@ read_body:
         beq @off
         lda #1
 @off:   sta sound_on
-        clc
+        ; A student who passed every Top Ridge stop before Sand Dunes
+        ; existed gets it opened, once. The record keeps its size and
+        ; version; the tunnel menu reads the new bit like any other.
+        lda prog_passed + 1
+        cmp #STOPS_SCORED
+        bcc @out
+        lda prog_open
+        and bit_tab + 2         ; bit 2, zone 3
+        bne @out
+        lda prog_open           ; the AND test ate the old bits
+        ora bit_tab + 2
+        sta prog_open
+@out:   clc
         rts
 @bad:   lda #1
         sta disk_code

@@ -249,11 +249,13 @@ bar_irq:
 ; Names are PETSCII, which matches the bytes c1541 writes for an
 ; uppercase disk name. One row per module.
 mod_len:
-        .byte 4, 5, 5, 5, 5, 5, 5
+        .byte 4, 5, 5, 5, 5, 5, 5, 5, 5
 mod_lo:
-        .byte <name_main, <name_zone1, <name_zone2, <name_chr1, <name_chr2, <name_teach, <name_sprite
+        .byte <name_main, <name_zone1, <name_zone2, <name_chr1, <name_chr2
+        .byte <name_teach, <name_sprite, <name_zone3, <name_chr3
 mod_hi:
-        .byte >name_main, >name_zone1, >name_zone2, >name_chr1, >name_chr2, >name_teach, >name_sprite
+        .byte >name_main, >name_zone1, >name_zone2, >name_chr1, >name_chr2
+        .byte >name_teach, >name_sprite, >name_zone3, >name_chr3
 
 name_main:
         .byte "MAIN"
@@ -269,6 +271,10 @@ name_teach:
         .byte "TEACH"
 name_sprite:
         .byte "SPRIT"
+name_zone3:
+        .byte "ZONE3"
+name_chr3:
+        .byte "Z3CHR"
 
 name_len:
         .byte 0

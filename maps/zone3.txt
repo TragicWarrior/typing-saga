@@ -1,0 +1,36 @@
+# Sand Dunes. $D021 is orange so the sand reads as desert floor.
+# Cacti are B and T: a barrel and a columnar, in clusters with sand
+# between them. Desert flowers are F. The dune is H. The gate is a
+# tower (X). No water here. Road, stops, and the gate stay on the
+# same cells as the other two zones.
+name SAND DUNES
+d021 8
+d022 0
+d023 1
+style desert
+col ground 0
+col tuft 5
+col bush 5
+col tree 5
+col flowers 2
+col hill 7
+col water 6
+col road 7
+col fort 2
+col cave 4
+col panel 2
+col start 2
+col game 4
+col passed 6
+layout
+..BBT......HH......
+..U==S===1.HH...F..
+.....BBB.=...T.....
+..BBB....=..TT.....
+..BBB....2====G..F.
+.......F......=..B.
+BBB....T......=.B..
+.F..BB..4=====3....
+T..TT...=..........
+...XX===5..BB......
+...XX..............

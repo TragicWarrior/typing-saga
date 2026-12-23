@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lesson text for the two zones that have maps.
+"""Lesson text for the zones that have maps.
 
 The text is appended to that zone's packed file. A lesson is only
 needed while its zone is loaded. Drills use the new keys. Lesson 5
@@ -7,9 +7,10 @@ and the gate use data/words.txt, which we wrote. No third-party list.
 
 PC home row is a s d f j k l ; and C64 uses : for that same pinky key.
 Zone 2 adds the top row in the same finger order as zone 1: index,
-middle, ring, pinky. Words use letters only, so both layouts share them.
-The gate repeats those words and the pinky key until it is long enough
-for a one-minute test, and never past 240 characters.
+middle, ring, pinky. Zone 3 adds the bottom row in that same order.
+Words use letters only, so both layouts share them. The gate repeats
+those words and the pinky key until it is long enough for a one-minute
+test, and never past 240 characters.
 """
 
 import os
@@ -27,14 +28,21 @@ MAX_LEN = 240
 GATE_MIN = 160
 
 # Zone 1 mirrors the home-row introduction. Zone 2 introduces the key
-# above each of those, in the same order.
+# above each of those, in the same order. Zone 3 introduces the bottom
+# row, same finger order: index, middle, ring, pinky. The comma, the
+# period, and the slash have the same plain characters on the PC and
+# the C64 at those positions, so both layouts share the drill text.
 PAIRS = {
     1: ("fj", "dk", "sl", "a;"),
     2: ("ru", "ei", "wo", "qp"),
+    3: ("vm", "c,", "x.", "z/"),
 }
-C64_PINKY = {1: "a:", 2: "qp"}
+C64_PINKY = {1: "a:", 2: "qp", 3: "z/"}
+# The gate's spice is the zone's pinky letter, never the punctuation.
+GATE_PINKY = {1: ";", 2: "p", 3: "z"}
 HOME = set("asdfjkl")
 TOP = set("qwertyuiop")
+BOTTOM = set("zxcvbnm")
 
 
 def load_words():
@@ -86,7 +94,9 @@ def words_for(letters, limit):
 def letters_for(zone):
     if zone == 1:
         return set(HOME)
-    return set(HOME) | set(TOP)
+    if zone == 2:
+        return set(HOME) | set(TOP)
+    return set(HOME) | set(TOP) | set(BOTTOM)
 
 
 def gate_text(zone, pinky):
@@ -103,7 +113,7 @@ def lesson_strings(zone):
     """Six pairs of (id, flags, pc, c64). Id 0 is the gate."""
     if zone not in PAIRS:
         raise SystemExit("no lessons for zone %d" % zone)
-    pinky_pc = PAIRS[zone][3][1]
+    pinky_pc = GATE_PINKY[zone]
     pinky_c64 = C64_PINKY[zone][1]
     out = []
     for index, pair in enumerate(PAIRS[zone]):
@@ -203,7 +213,7 @@ def _check():
         "pc": set(tables["pc_plain"]),
         "c64": set(tables["c64_plain"]),
     }
-    for zone in (1, 2):
+    for zone in (1, 2, 3):
         for ident, _flags, pc, c64 in lesson_strings(zone):
             for layout, text in (("pc", pc), ("c64", c64)):
                 missing = [ch for ch in text if ord(ch) not in plain[layout]]
