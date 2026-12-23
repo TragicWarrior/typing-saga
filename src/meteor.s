@@ -153,6 +153,8 @@ met_params:
         lda prog_zone
         cmp #2
         beq @z2
+        cmp #3
+        beq @z3
         lda #MET_Z1_QUOTA
         sta MET_QUOTA
         lda #MET_Z1_EVERY
@@ -163,6 +165,13 @@ met_params:
 @z2:    lda #MET_Z2_QUOTA
         sta MET_QUOTA
         lda #MET_Z2_EVERY
+        sta MET_EVERY
+        lda #2
+        sta MET_MAX
+        rts
+@z3:    lda #MET_Z3_QUOTA
+        sta MET_QUOTA
+        lda #MET_Z3_EVERY
         sta MET_EVERY
         lda #2
         sta MET_MAX
@@ -528,14 +537,21 @@ met_spawn:
 ; own table, so two rounds differ in word order and layout. The walk
 ; still goes in table order and wraps, and the quota stays under the
 ; table size, so no word repeats within a round and none is dropped.
+; Zone 3's table rides in the zone file, so its count is read from
+; the map header there instead of from metwords.inc.
 met_rotate:
         jsr met_random
         lda prog_zone
         cmp #2
         beq @z2
+        cmp #3
+        beq @z3
         ldy met_z1_n
         jmp @go
 @z2:    ldy met_z2_n
+        jmp @go
+@z3:    jsr met_z3_ptr
+        tay
 @go:    cpy #0
         beq @out
         sty tmp
@@ -576,6 +592,8 @@ met_word_ptr:
         lda prog_zone
         cmp #2
         beq @z2
+        cmp #3
+        beq @z3
         lda #<met_z1
         ldx #>met_z1
         ldy met_z1_n
@@ -586,7 +604,7 @@ met_word_ptr:
 @set:   sta ptr
         stx ptr + 1
         sty clock_dig
-        lda MET_INDEX
+@wrap:  lda MET_INDEX
         cmp clock_dig
         bcc @ix
         lda #0
@@ -612,6 +630,21 @@ met_word_ptr:
         lda #0
         sta MET_INDEX
 @out:   rts
+@z3:    jsr met_z3_ptr
+        sta clock_dig
+        jmp @wrap
+
+; met_z3_ptr: ptr is zone 3's word blob, which rides in the zone
+; file: header bytes 12 and 13 are its offset from MAP_BASE. A is
+; the word count, the byte at the blob's start.
+met_z3_ptr:
+        lda MAP_BASE+MAP_MET
+        sta ptr
+        lda MAP_BASE+MAP_MET+1
+        sta ptr + 1
+        ldy #0
+        lda (ptr),y
+        rts
 
 ; met_find_slot: X is an empty slot. Carry clear when all three are full.
 met_find_slot:

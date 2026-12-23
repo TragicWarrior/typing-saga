@@ -411,20 +411,13 @@ rv_head:
 rv_zone_name:
         lda rv_row
         jsr blank_row
-        lda rv_z
-        bne @z2
-        lda #<zone_nm1
+        ldx rv_z
+        lda zone_lo,x
         sta ptr
-        lda #>zone_nm1
+        lda zone_hi,x
         sta ptr + 1
-        lda #ZONE1_NAME_LEN
-        bne @put
-@z2:    lda #<zone_nm2
-        sta ptr
-        lda #>zone_nm2
-        sta ptr + 1
-        lda #ZONE2_NAME_LEN
-@put:   sta draw_len
+        lda zone_len,x
+        sta draw_len
         lda rv_row
         sta draw_row
         lda #REV_LABEL_COL
@@ -440,17 +433,6 @@ rv_zone_name:
 rv_stop_row:
         lda rv_row
         jsr blank_row
-        ldx rv_i
-        lda rv_z
-        bne @z2
-        lda stop_kind_z1,x
-        sta rv_kind
-        lda stop_num_z1,x
-        jmp @num
-@z2:    lda stop_kind_z2,x
-        sta rv_kind
-        lda stop_num_z2,x
-@num:   sta rv_num
         lda rv_z
         asl
         asl
@@ -458,6 +440,11 @@ rv_stop_row:
         clc
         adc rv_i
         sta rv_k
+        ldx rv_k
+        lda stop_kind,x
+        sta rv_kind
+        lda stop_num,x
+        sta rv_num
         jsr rv_label
         jsr rv_stars
         lda #<rv_wpm
@@ -845,16 +832,15 @@ tp_zones:
 @f:     sta rv_n
         lda #1
         sta rv_any
-        lda rv_z
-        beq @z1
-        lda #<zone_nm2
-        ldx #>zone_nm2
-        ldy #ZONE2_NAME_LEN
-        jmp @zn
-@z1:    lda #<zone_nm1
-        ldx #>zone_nm1
-        ldy #ZONE1_NAME_LEN
-@zn:    jsr prn_str
+        ldx rv_z
+        lda zone_len,x
+        tay                   ; prn_str takes A/X = address, Y = len.
+        lda zone_lo,x         ; X is the table index until the hi byte
+        pha                   ; moves in, so the lo rides the stack.
+        lda zone_hi,x
+        tax
+        pla
+        jsr prn_str
         jsr tp_cr
         lda #0
         sta rv_i
@@ -885,17 +871,11 @@ tp_zones:
 ; tp_stop: one stop on a line: the label padded to TP_LABEL_W, three
 ; star marks, then best WPM and best accuracy.
 tp_stop:
-        ldx rv_i
-        lda rv_z
-        bne @z2
-        lda stop_kind_z1,x
+        ldx rv_k                ; tp_zones set k = zone * 8 + i
+        lda stop_kind,x
         sta rv_kind
-        lda stop_num_z1,x
-        jmp @num
-@z2:    lda stop_kind_z2,x
-        sta rv_kind
-        lda stop_num_z2,x
-@num:   sta rv_num
+        lda stop_num,x
+        sta rv_num
         lda rv_kind
         cmp #NT_LESSON
         bne @game
@@ -1713,24 +1693,24 @@ rs_copy:
 @rce:   rts
 
 ; rs_build_one: A = stop i of zone rs_z. Fill rs_labs + i*W with the stop's
-; label; the label length comes back in A, X stays i.
+; label; the label length comes back in A.
 rs_build_one:
         tax
         jsr rs_lab_ptr
+        stx tmp                 ; keep i
         lda rs_z
-        bne @z2
-        lda stop_kind_z1,x
+        asl
+        asl
+        asl                     ; zone * STOPS_PER_ZONE
+        clc
+        adc tmp
+        tax
+        lda stop_kind,x
         sta rv_kind
-        lda stop_num_z1,x
+        lda stop_num,x
         sta rv_num
         lda rv_kind
-        jmp @branch
-@z2:    lda stop_kind_z2,x
-        sta rv_kind
-        lda stop_num_z2,x
-        sta rv_num
-        lda rv_kind
-@branch: cmp #NT_LESSON
+        cmp #NT_LESSON
         beq @lesson
         cmp #NT_GAME
         beq @game
@@ -1798,29 +1778,21 @@ show_rzone:
         ldx rs_n
         lda prog_passed,x
         beq @nz
-        lda menu_count
-        tax
-        lda rs_n
-        beq @z1
-        lda #<zone_nm2
-        sta menu_lo,x
-        lda #>zone_nm2
-        sta menu_hi,x
-        lda #ZONE2_NAME_LEN
-        bne @zl
-@z1:    lda #<zone_nm1
-        sta menu_lo,x
-        lda #>zone_nm1
-        sta menu_hi,x
-        lda #ZONE1_NAME_LEN
-@zl:    sta menu_len,x
+        ldy menu_count          ; y is the item index
+        ldx rs_n
+        lda zone_lo,x
+        sta menu_lo,y
+        lda zone_hi,x
+        sta menu_hi,y
+        lda zone_len,x
+        sta menu_len,y
         lda #MENU_ITEM_COL
-        sta menu_col,x
-        txa
+        sta menu_col,y
+        tya
         asl
         clc
         adc #WHO_ROW0
-        sta menu_row,x
+        sta menu_row,y
         inc menu_count
 @nz:    inc rs_n
         jmp @z
@@ -2219,11 +2191,8 @@ rs_centre:
 
 ; rs_zone_len: A = the length of the zone name in rs_z.
 rs_zone_len:
-        lda rs_z
-        bne @z2
-        lda #ZONE1_NAME_LEN
-        rts
-@z2:    lda #ZONE2_NAME_LEN
+        ldx rs_z
+        lda zone_len,x
         rts
 
 ; rs_stop_len: A = the length of the built label for (rs_z, rs_i).
@@ -2277,20 +2246,13 @@ rs_sub_show:
         adc name_len
         adc #2
         sta rs_sub_col
-        lda rs_z
-        bne @z2s
-        lda #<zone_nm1
+        ldx rs_z
+        lda zone_lo,x
         sta ptr
-        lda #>zone_nm1
+        lda zone_hi,x
         sta ptr + 1
-        lda #ZONE1_NAME_LEN
-        bne @ztput
-@z2s:   lda #<zone_nm2
-        sta ptr
-        lda #>zone_nm2
-        sta ptr + 1
-        lda #ZONE2_NAME_LEN
-@ztput: sta draw_len
+        lda zone_len,x
+        sta draw_len
         lda rs_sub_col
         sta draw_col
         lda #MENU_SUB_ROW
