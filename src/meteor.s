@@ -155,6 +155,10 @@ met_params:
         beq @z2
         cmp #3
         beq @z3
+        cmp #4
+        beq @z4
+        cmp #5
+        beq @z5
         lda #MET_Z1_QUOTA
         sta MET_QUOTA
         lda #MET_Z1_EVERY
@@ -172,6 +176,20 @@ met_params:
 @z3:    lda #MET_Z3_QUOTA
         sta MET_QUOTA
         lda #MET_Z3_EVERY
+        sta MET_EVERY
+        lda #2
+        sta MET_MAX
+        rts
+@z4:    lda #MET_Z4_QUOTA
+        sta MET_QUOTA
+        lda #MET_Z4_EVERY
+        sta MET_EVERY
+        lda #2
+        sta MET_MAX
+        rts
+@z5:    lda #MET_Z5_QUOTA
+        sta MET_QUOTA
+        lda #MET_Z5_EVERY
         sta MET_EVERY
         lda #2
         sta MET_MAX
@@ -195,16 +213,26 @@ met_screen:
         lda #MET_MC2
         sta $d023
         jsr met_city
-        lda #<met_banner
+        lda prog_zone
+        cmp #5
+        bne @mb
+        lda #<met_fish_banner
+        sta ptr
+        lda #>met_fish_banner
+        sta ptr + 1
+        lda #MET_FISH_LEN
+        sta draw_len
+        jmp @bt
+@mb:    lda #<met_banner
         sta ptr
         lda #>met_banner
         sta ptr + 1
-        lda #0
+        lda #MET_TITLE_LEN
+        sta draw_len
+@bt:    lda #0
         sta draw_row
         lda #MET_TITLE_COL
         sta draw_col
-        lda #MET_TITLE_LEN
-        sta draw_len
         lda #COL_TEXT
         sta draw_ink
         lda #0
@@ -229,11 +257,19 @@ met_screen:
         sta (cptr),y
         iny
         sta (cptr),y
-        lda #<met_hint
+        lda prog_zone
+        cmp #5
+        bne @mh
+        lda #<met_fish_hint
+        sta ptr
+        lda #>met_fish_hint
+        sta ptr + 1
+        jmp @hd
+@mh:    lda #<met_hint
         sta ptr
         lda #>met_hint
         sta ptr + 1
-        lda #24
+@hd:    lda #24
         sta draw_row
         lda #MET_HINT_COL
         sta draw_col
@@ -242,15 +278,34 @@ met_screen:
         lda #COL_TEXT
         sta draw_ink
         jsr draw_text
+        ; Zone 4 words are capitals: both B forms type a B here, so the
+        ; back row names RUN/STOP, which still goes back.
+        lda sess_zone
+        cmp #4
+        bne @shiftb
+        lda #MET_BACK_ROW
+        sta draw_row
+        lda #BACK_HINT_COL
+        sta draw_col
+        jmp draw_z4_hint
+@shiftb:
         lda #MET_BACK_ROW
         jmp draw_stop_row
 
-; met_city: row 21 is rock and trees on grass. Row 22 is grass.
+; met_city: row 21 is rock and trees on grass, or the lake in zone 5,
+; where the Fishing round replaces the city. Row 22 is grass: the bank
+; the rabbit hops along in both games.
 met_city:
         lda #MET_CITY
         jsr row_addr
         ldy #0
-@c:     tya
+@c:     lda prog_zone
+        cmp #5
+        bne @city
+        lda #TILE_WATER
+        ldx #CITY_WATER
+        bne @st
+@city:  tya
         and #$07
         cmp #3
         beq @tree
@@ -537,8 +592,8 @@ met_spawn:
 ; own table, so two rounds differ in word order and layout. The walk
 ; still goes in table order and wraps, and the quota stays under the
 ; table size, so no word repeats within a round and none is dropped.
-; Zone 3's table rides in the zone file, so its count is read from
-; the map header there instead of from metwords.inc.
+; The zone 3, 4, and 5 tables ride in the zone file, so their count is
+; read from the map header there instead of from metwords.inc.
 met_rotate:
         jsr met_random
         lda prog_zone
@@ -546,11 +601,21 @@ met_rotate:
         beq @z2
         cmp #3
         beq @z3
+        cmp #4
+        beq @z4
+        cmp #5
+        beq @z5
         ldy met_z1_n
         jmp @go
 @z2:    ldy met_z2_n
         jmp @go
-@z3:    jsr met_z3_ptr
+@z3:    jsr met_blob_ptr
+        tay
+        jmp @go
+@z4:    jsr met_blob_ptr
+        tay
+        jmp @go
+@z5:    jsr met_blob_ptr
         tay
 @go:    cpy #0
         beq @out
@@ -594,6 +659,10 @@ met_word_ptr:
         beq @z2
         cmp #3
         beq @z3
+        cmp #4
+        beq @z4
+        cmp #5
+        beq @z5
         lda #<met_z1
         ldx #>met_z1
         ldy met_z1_n
@@ -630,21 +699,36 @@ met_word_ptr:
         lda #0
         sta MET_INDEX
 @out:   rts
-@z3:    jsr met_z3_ptr
+@z3:    jsr met_blob_ptr
+        sta clock_dig
+        jmp @wrap
+@z4:    jsr met_blob_ptr
+        sta clock_dig
+        jmp @wrap
+@z5:    jsr met_blob_ptr
         sta clock_dig
         jmp @wrap
 
-; met_z3_ptr: ptr is zone 3's word blob, which rides in the zone
-; file: header bytes 12 and 13 are its offset from MAP_BASE. A is
-; the word count, the byte at the blob's start.
-met_z3_ptr:
+; met_blob_ptr: ptr is the resident zone's word blob, which rides in
+; the zone file for zones 3, 4, and 5: header bytes 12 and 13 are its
+; offset from MAP_BASE, rebased here the way the route and lesson
+; offsets are. A is the word count, the byte at the blob's start. The
+; count byte is not a word: ptr steps past it, so the walk and
+; met_fetch see a length byte, as they do for the resident tables.
+met_blob_ptr:
         lda MAP_BASE+MAP_MET
+        clc
+        adc #<MAP_BASE
         sta ptr
         lda MAP_BASE+MAP_MET+1
+        adc #>MAP_BASE
         sta ptr + 1
         ldy #0
         lda (ptr),y
-        rts
+        inc ptr
+        bne @out
+        inc ptr + 1
+@out:   rts
 
 ; met_find_slot: X is an empty slot. Carry clear when all three are full.
 met_find_slot:
@@ -1051,9 +1135,13 @@ met_cannon:
 
 met_banner:
         .byte "METEOR SHOWER"
+met_fish_banner:
+        .byte "FISHING"
 met_hint:
         .byte "TYPE THE LOWEST WORD"
-met_name:
-        .byte "METEOR"
+met_fish_hint:
+        .byte "TYPE THE LOWEST FISH"
+met_name = met_banner         ; "METEOR", first MET_NAME_LEN cells
+met_fish_name = met_fish_banner ; "FISHING", MET_FISH_LEN cells
 
 .include "gen/metwords.inc"

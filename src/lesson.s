@@ -67,6 +67,18 @@ lesson_open:
         sta hud_sec
         lda prog_zone
         sta sess_zone
+        ; The picture's hint row reads SHIFT+B = BACK, but zone 4 words
+        ; are capitals: both B forms type a B, so the row is overwritten
+        ; with the hint that names RUN/STOP. Drill and gate share it.
+        lda sess_zone
+        cmp #4
+        bne @noz4
+        lda #HINT_ROW
+        sta draw_row
+        lda #HINT_COL
+        sta draw_col
+        jsr draw_z4_hint
+@noz4:
         ldx map_node
         jsr node_addr
         ldy #NODE_TYPE
@@ -373,15 +385,12 @@ lesson_commit:
         cmp MAP_BASE + 6
         bcc @map
         lda prog_zone
-        cmp #ZONE_MAX
+        cmp #ZONE_MAPS
         bcs @map
         tay
         lda bit_tab,y
         ora prog_open
         sta prog_open
-        lda prog_zone
-        cmp #ZONE_MAPS
-        bcs @map
         inc prog_zone
         lda #NODE_NONE
         sta prog_node
@@ -1261,10 +1270,21 @@ show_result:
         sta menu_count
         ; A meteor round stores the pass index in sess_stop. That index
         ; is not zero, so the lesson title would be wrong. MET_KIND
-        ; selects the mode name instead. show_map clears it afterwards.
+        ; selects the mode name instead: METEOR, or FISHING in zone 5,
+        ; where the game node runs the Fishing round. show_map clears
+        ; MET_KIND afterwards.
         lda MET_KIND
         beq @stop
-        lda #<met_name
+        lda prog_zone
+        cmp #5
+        bne @mete
+        lda #<met_fish_name
+        sta ptr
+        lda #>met_fish_name
+        sta ptr + 1
+        lda #MET_FISH_LEN
+        jmp @tlen
+@mete:  lda #<met_name
         sta ptr
         lda #>met_name
         sta ptr + 1
@@ -1728,10 +1748,8 @@ met_ready_msg:
         .byte "PRESS ANY KEY TO START"
 hud_time:
         .byte "TIME"
-hud_wpm:
-        .byte "WPM"
-hud_acc:
-        .byte "ACC"
+hud_wpm = res_gross
+hud_acc = res_acc
 res_pass:
         .byte "PASSED"
 res_again:

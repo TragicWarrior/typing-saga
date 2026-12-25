@@ -3,7 +3,9 @@
 
 .segment "RODATA"
 
-ui_title:       .byte "TYPING SAGA"
+; Shared strings live once. The title, the layout names and the status
+; texts are the report, menu and status copies of themselves.
+ui_title = rpt_title          ; print.s: "TYPING SAGA REPORT CARD"
 ui_press:       .byte "PRESS RETURN OR CLICK"
 ui_start:       .byte "Start"
 ui_settings:    .byte "Settings"
@@ -12,13 +14,16 @@ ui_who_you:     .byte "WHO ARE YOU?"
 ui_student:     .byte "Student"
 ui_teacher:     .byte "Teacher"
 ui_set_name:    .byte "SETTINGS"
-ui_pc:          .byte "Mimic PC layout (default)"
-ui_c64:         .byte "Use C64 layout"
+ui_pc = pc_status             ; keys.inc: same 25 cells
+ui_c64 = c64_status           ; keys.inc: "Use C64 layout" + padding
 ui_snd_on:      .byte "Sound: on "
 ui_snd_off:     .byte "Sound: off"
 ui_back:        .byte "Back"
 ui_back_hint:   .byte "SHIFT+B = BACK"
 ui_b_hint = ui_back_hint
+; Zone 4 words are all capitals, so both B forms type a B on its
+; lesson and Meteor screens (keyboard.s). RUN/STOP still goes back.
+ui_z4_hint:     .byte "RUN/STOP = BACK"
 
 .segment "CODE"
 
@@ -72,7 +77,9 @@ row_addr:
 @done:  rts
 
 ; draw_text: ptr is the string. draw_row, draw_col, draw_len, draw_ink
-; and draw_rev (1 = reverse the glyphs) describe the cell.
+; and draw_rev describe the cell. 0 stores the glyph, 1 sets the
+; reverse bit, 2 stores it and skips spaces (the map status row,
+; whose cells are already the black bar).
 draw_text:
         lda draw_row
         jsr row_addr
@@ -85,7 +92,12 @@ draw_text:
 @nc:    ldy #0
 @c:     lda (ptr),y
         ldx draw_rev
-        beq @put
+        cpx #2
+        bne @rev
+        cmp #32
+        beq @next
+@rev:   cpx #1
+        bne @put
         ora #(1 << 7)           ; 128, highlight bar
 @put:   sta (cptr),y
         lda cptr + 1
@@ -97,7 +109,7 @@ draw_text:
         sta (cptr),y
         pla
         sta cptr + 1
-        iny
+@next:  iny
         cpy draw_len
         bne @c
         rts
@@ -141,28 +153,12 @@ draw_items:
 
 ; draw_back_hint: "SHIFT+B = BACK" on the bottom row (plain B also works there).
 ; draw_back_row: the same line on the row in A.
-; draw_stop_hint / draw_stop_row: "SHIFT+B = BACK" on a typing screen.
+; draw_stop_hint / draw_stop_row: the same string on a typing screen. It
+; draws the same cells the same way, so it is draw_back_hint itself.
 ; Meteor's own hint already owns the bottom row, so it passes the row above.
 draw_back_hint:
         lda #BACK_HINT_ROW
 draw_back_row:
-        sta draw_row
-        lda #<ui_b_hint
-        sta ptr
-        lda #>ui_b_hint
-        sta ptr + 1
-        lda #B_HINT_COL
-        sta draw_col
-        lda #B_HINT_LEN
-        sta draw_len
-        lda #COL_HINT
-        sta draw_ink
-        lda #0
-        sta draw_rev
-        jmp draw_text
-
-draw_stop_hint:
-        lda #BACK_HINT_ROW
 draw_stop_row:
         sta draw_row
         lda #<ui_back_hint
@@ -173,11 +169,26 @@ draw_stop_row:
         sta draw_col
         lda #BACK_HINT_LEN
         sta draw_len
+draw_hint_ink:
         lda #COL_HINT
         sta draw_ink
         lda #0
         sta draw_rev
+draw_hint_tail:
         jmp draw_text
+draw_stop_hint = draw_back_hint
+
+; draw_z4_hint: the zone 4 back string at draw_row and draw_col, which
+; the caller sets. Both B forms type a B there, so the hint names
+; RUN/STOP instead. It does not move the shared string.
+draw_z4_hint:
+        lda #<ui_z4_hint
+        sta ptr
+        lda #>ui_z4_hint
+        sta ptr + 1
+        lda #Z4_HINT_LEN
+        sta draw_len
+        jmp draw_hint_ink
 
 ; mark_layout: a check beside the saved layout. The highlight bar is
 ; the row you are about to pick, and it can sit on the other row.

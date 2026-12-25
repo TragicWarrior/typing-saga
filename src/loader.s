@@ -42,6 +42,9 @@ BAR_AT  = $0400 + BAR_ROW * 40 + BAR_COL
 loader:
         jmp loader_body
         jmp load_module
+        jmp map_bars
+        jmp map_keys
+        jmp map_sync
 
 loader_body:
         sei
@@ -246,16 +249,116 @@ bar_irq:
         jsr bar_fill
 @done:  jmp IRQ_RTI
 
+; map_bars: entered from the main IRQ with A = map_phase. The title
+; and the status line are hires white, so $D021 has to be black on
+; those rows and the zone colour everywhere else. Phase 1 runs on the
+; title's last scanline and switches to the zone colour. Phase 2 runs
+; on the blank row above the status line. A phase-2 IRQ that arrives
+; early (the keyboard scan used to let the match latch and fire again
+; on the same edge) must not paint the floor black.
+map_bars:
+        cmp #1
+        beq @phase1
+        lda SCREEN_ID
+        cmp #SCR_MAP
+        bne @black
+        lda $d012
+        cmp #MAP_BAR_LINE
+        bcs @black
+        cmp #MAP_SPLIT_LINE
+        bcs @keep
+@black: lda #0
+        sta $d021
+        sta MAP_PHASE
+        lda #RASTER_LINE
+        sta $d012
+@keep:  jmp IRQ_RTI
+@phase1:
+        lda SCREEN_ID
+        cmp #SCR_MAP
+        bne @black
+        lda $d012
+        cmp #MAP_BAR_LINE
+        bcs @black
+        cmp #MAP_ROW1_LINE
+        beq @delay
+        bcs @floor
+@wait:  lda $d012
+        cmp #MAP_ROW1_LINE
+        bcc @wait
+@delay: ldx #8
+@burn:  dex
+        bne @burn
+@floor: lda MAP_BASE + 1
+        sta $d021
+        lda #2
+        sta MAP_PHASE
+        lda #MAP_BAR_LINE
+        sta $d012
+        jmp IRQ_RTI
+
+; map_keys: the keyboard IRQ calls this before the long scan. On a map,
+; arm the bar first and clear the interrupt mask so the bar can nest
+; inside the scan. Other screens leave the mask set.
+map_keys:
+        lda SCREEN_ID
+        cmp #SCR_MAP
+        bne @out
+        lda $d012
+        cmp #MAP_ROW1_LINE
+        bcc @arm
+        cmp #MAP_BAR_LINE
+        bcs @arm
+        lda MAP_BASE + 1
+        sta $d021
+        lda #2
+        sta MAP_PHASE
+        lda #MAP_BAR_LINE
+        bne @set
+@arm:   lda #0
+        sta $d021
+        lda #1
+        sta MAP_PHASE
+        lda #MAP_SPLIT_LINE
+@set:   sta $d012
+        cli
+@out:   rts
+
+; map_sync: the main loop calls this many times a frame. The bar IRQ
+; owns the black rows. This only puts the zone colour back while the
+; raster is on the picture, so a late keyboard scan cannot leave the
+; floor black. The sample and the store stay inside sei: the line-235
+; IRQ used to turn the bar black, then this store painted the zone
+; colour over the status text.
+map_sync:
+        lda SCREEN_ID
+        cmp #SCR_MAP
+        bne @out
+        php
+        sei
+        lda $d012
+        cmp #MAP_ROW1_LINE
+        bcc @on
+        cmp #MAP_BAR_LINE
+        bcs @on
+        lda MAP_BASE + 1
+        sta $d021
+        sta MAP_BG_LATCH
+@on:    plp
+@out:   rts
+
 ; Names are PETSCII, which matches the bytes c1541 writes for an
 ; uppercase disk name. One row per module.
 mod_len:
-        .byte 4, 5, 5, 5, 5, 5, 5, 5, 5
+        .byte 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5
 mod_lo:
         .byte <name_main, <name_zone1, <name_zone2, <name_chr1, <name_chr2
         .byte <name_teach, <name_sprite, <name_zone3, <name_chr3
+        .byte <name_zone4, <name_chr4, <name_zone5, <name_chr5
 mod_hi:
         .byte >name_main, >name_zone1, >name_zone2, >name_chr1, >name_chr2
         .byte >name_teach, >name_sprite, >name_zone3, >name_chr3
+        .byte >name_zone4, >name_chr4, >name_zone5, >name_chr5
 
 name_main:
         .byte "MAIN"
@@ -275,6 +378,14 @@ name_zone3:
         .byte "ZONE3"
 name_chr3:
         .byte "Z3CHR"
+name_zone4:
+        .byte "ZONE4"
+name_chr4:
+        .byte "Z4CHR"
+name_zone5:
+        .byte "ZONE5"
+name_chr5:
+        .byte "Z5CHR"
 
 name_len:
         .byte 0

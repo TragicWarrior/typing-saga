@@ -23,13 +23,13 @@ rpt_title:      .byte "TYPING SAGA REPORT CARD"
 rpt_name:       .byte "NAME "
 rpt_session:    .byte "SESSION "
 rpt_layout:     .byte "LAYOUT "
-lay_pc:         .byte "Mimic PC layout"
+lay_pc = ui_pc                ; "Mimic PC layout", first LAY_PC_LEN cells
 lay_c64 = ui_c64
 rpt_net:        .byte " WPM "
 rpt_acc:        .byte " ACC "
 rpt_best:       .byte "BEST "
 rpt_grade:      .byte "GRADE "
-rpt_worst:      .byte "WORST"
+rpt_worst = res_worst         ; lesson.s: "WORST"
 rpt_change:     .byte "CHANGE "
 rpt_new:        .byte "NEW"
 

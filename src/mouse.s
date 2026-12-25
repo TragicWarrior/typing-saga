@@ -259,8 +259,10 @@ cell_from_mouse:
         rts
 
 ; place_sprite: hotspot is the tip, at the text-screen origin plus
-; the NTSC border offset.
-; Bit 1 of $D010 belongs to the traveller. Only bit 0 changes here.
+; the NTSC border offset. Sprite 4 is the black outline, one pixel
+; up and left, so the tip is ringed without moving the hotspot.
+; Bits 1-3 of $D010 belong to the traveller, the floppy, and the
+; rabbit. This updates bits 0 and 4 only.
 place_sprite:
         lda mouse_x
         clc
@@ -275,10 +277,27 @@ place_sprite:
 @nox:   lda $d010
         and #$fe                ; clear (1 << 0), sprite 0 X bit 8
 @stx:   sta $d010
+        lda $d000
+        sec
+        sbc #1
+        sta $d008
+        lda $d010
+        and #(1 << 0)
+        sbc #0                  ; carry still says whether the low byte borrowed
+        beq @no4
+        lda $d010
+        ora #(1 << PTR_LINE_SPR)
+        bne @st4
+@no4:   lda $d010
+        and #$ef                ; clear (1 << 4), sprite 4 X bit 8
+@st4:   sta $d010
         lda mouse_y
         clc
         adc #SPRITE_Y0
         sta $d001
+        sec
+        sbc #1
+        sta $d009
         rts
 
 
@@ -494,12 +513,16 @@ init_pointer:
         sta $d01c               ; hires sprites
         lda #COL_POINTER
         sta $d027
+        lda #COL_POINTER_LINE
+        sta $d02b
         lda #SPRITE_SLOT
         sta SCREEN + $03F8
+        lda #PTR_LINE_SLOT
+        sta SCREEN + $03FC
         lda #TRAV_SLOT
         sta SCREEN + $03F9
         lda #COL_TRAV
         sta $d028
-        lda #(1 << 0)           ; 1, enable sprite 0. Sprite 1 stays off.
+        lda #(1 << 0) | (1 << PTR_LINE_SPR) ; sprites 0 and 4
         sta $d015
         jmp place_sprite

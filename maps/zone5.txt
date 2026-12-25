@@ -1,0 +1,38 @@
+# Pine Lake. $D021 is dark grey so the pines and the lake read.
+# B is a pine, in clusters with open ground between them: a forest.
+# T is a boulder, H a peak, and the gate is a tower (X), as on the
+# ridge. The lake is W, fat and blue on the right, with a shore of
+# open ground. Stops and the gate stay on the Snow Field cells, so
+# the road order is the same. A pond cuts the road below the lake
+# and the road detours around it, so the lake blocks the crossing.
+name PINE LAKE
+d021 11
+d022 0
+d023 1
+style ridge
+col ground 0
+col tuft 5
+col bush 5
+col tree 5
+col flowers 2
+col hill 15
+col water 6
+col road 7
+col fort 2
+col cave 4
+col panel 2
+col start 2
+col game 4
+col passed 6
+layout
+.BBBB......HH......
+..U==S===1.HH...F..
+.B...BBB.=......T..
+..BBB....=..TT.....
+..BBB....2====G.WWW
+.......F......=.WWW
+BBB....T..===.=.WWW
+.F..BB..4==W==3.WWW
+....B...=..BB......
+...XX===5..BBB.....
+...XX.....BBB......

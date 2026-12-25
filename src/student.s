@@ -901,12 +901,34 @@ read_body:
         ; version; the tunnel menu reads the new bit like any other.
         lda prog_passed + 1
         cmp #STOPS_SCORED
-        bcc @out
+        bcc @z4
         lda prog_open
         and bit_tab + 2         ; bit 2, zone 3
-        bne @out
+        bne @z4
         lda prog_open           ; the AND test ate the old bits
         ora bit_tab + 2
+        sta prog_open
+        ; Snow Field follows the same rule: every Sand Dunes stop
+        ; passed opens it once.
+@z4:    lda prog_passed + 2
+        cmp #STOPS_SCORED
+        bcc @z5
+        lda prog_open
+        and bit_tab + 3         ; bit 3, zone 4
+        bne @z5
+        lda prog_open           ; the AND test ate the old bits
+        ora bit_tab + 3
+        sta prog_open
+        ; Pine Lake follows the same rule: every Snow Field stop
+        ; passed opens it once.
+@z5:    lda prog_passed + 3
+        cmp #STOPS_SCORED
+        bcc @out
+        lda prog_open
+        and bit_tab + 4         ; bit 4, zone 5
+        bne @out
+        lda prog_open           ; the AND test ate the old bits
+        ora bit_tab + 4
         sta prog_open
 @out:   clc
         rts

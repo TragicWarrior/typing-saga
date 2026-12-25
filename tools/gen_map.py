@@ -261,11 +261,14 @@ def pack(built):
     hdr[11] = (lesson_at >> 8) & 255
     lessons = gen_lessons.blob(built["zone"], lesson_at)
     met = b""
-    if built["zone"] == 3:
-        # Zone 3's meteor words ride in the zone file: main program
-        # has no room left for a third table. Header +12/+13 is the
-        # blob's offset from MAP_BASE; zones 1 and 2 leave it zero.
-        met = gen_words.z3_blob()
+    if built["zone"] in (3, 4, 5):
+        # Zones 3, 4, and 5 have meteor words ride in the zone file:
+        # the main program has no room left for more tables. Header
+        # +12/+13 is the blob's offset from MAP_BASE; zones 1 and 2
+        # leave it zero.
+        met = (gen_words.z3_blob() if built["zone"] == 3
+               else gen_words.z4_blob() if built["zone"] == 4
+               else gen_words.z5_blob())
         met_at = lesson_at + len(lessons)
         hdr[12] = met_at & 255
         hdr[13] = (met_at >> 8) & 255
@@ -386,7 +389,7 @@ def main():
     gen = os.path.join(ROOT, "src", "gen")
     os.makedirs(gen, exist_ok=True)
     built_all = []
-    for name in ("zone1", "zone2", "zone3"):
+    for name in ("zone1", "zone2", "zone3", "zone4", "zone5"):
         path = os.path.join(ROOT, "maps", name + ".txt")
         built = build(path)
         check(built)
@@ -408,7 +411,8 @@ def main():
         shot = os.path.join(ROOT, "build", "shots")
         os.makedirs(shot, exist_ok=True)
         for built, fname in zip(built_all, (
-                "zone1-art.png", "zone2-art.png", "zone3-art.png")):
+                "zone1-art.png", "zone2-art.png", "zone3-art.png",
+                "zone4-art.png", "zone5-art.png")):
             regs = {
                 "d021": built["bg"], "d022": built["mc1"], "d023": built["mc2"],
                 "d025": 0, "d026": 10, "spr": 14,

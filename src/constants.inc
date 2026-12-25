@@ -20,6 +20,7 @@
 ;   $6000-$77FF  zone map unpacked by load_module (screen, colour, graph)
 ;   $8000-$83FF  sprite images in the VIC bank
 ;   $8000-$803F  sprite 0, the mouse pointer (64-byte slot)
+;   $83C0-$83FF  sprite 4, the pointer's black outline (slot 15)
 ;   $8040-$807F  traveller walk frame 0 (sprite 1, pointer slot 1)
 ;   $8080-$80BF  traveller walk frame 1 (sprite 1, pointer slot 2)
 ;   $80C0-$80FF  floppy icon (sprite 2, pointer slot 3, hires)
@@ -55,6 +56,18 @@ D016_MODE       = $18
 D011_ON         = $1B
 D011_OFF        = $0B
 RASTER_LINE     = 250
+; Map title and status are hires white. $D021 is the zone floor, so
+; those two rows would show the floor through every clear pixel.
+; The IRQ turns $D021 black on the title's last scanline and again
+; on the blank row above the status line. VICE uses the same 25-row
+; window on NTSC and PAL: row 0 is line 51, YSCROLL is 3.
+MAP_SPLIT_LINE  = 57
+MAP_ROW1_LINE   = 58
+MAP_BAR_LINE    = 235
+; The loader's map IRQ reads these. main.s asserts the labels match.
+SCREEN_ID       = $0457
+MAP_PHASE       = $050B
+MAP_BG_LATCH    = $050D
 
 ; Palette. BG is $D021 (also multicolor %00). MC1 is $D022 (%01),
 ; MC2 is $D023 (%10). Finger ink is the low 3 bits; a multicolor cell
@@ -181,6 +194,10 @@ DBG_MOUSE_POT   = 2
 ; coordinate (24, 50) on NTSC.
 SPRITE_DATA     = $8000
 SPRITE_SLOT     = 0
+; Hardware sprite 4 draws the black outline one pixel up and left of
+; the white pointer, so the tip stays the hotspot on every map colour.
+PTR_LINE_SLOT   = 15
+PTR_LINE_SPR    = 4
 SPRITE_X0       = 24
 SPRITE_Y0       = 50
 MOUSE_X0        = 160
@@ -188,6 +205,7 @@ MOUSE_Y0        = 100
 MOUSE_XMAX      = 319
 MOUSE_YMAX      = 199
 COL_POINTER     = 1
+COL_POINTER_LINE = 0
 COL_MENU        = 1
 COL_MENU_HI     = 7
 MARK_COL        = 2
@@ -277,6 +295,7 @@ BACK_HINT_LEN   = 14
 B_HINT_COL      = 13
 B_HINT_LEN      = 14
 MET_BACK_ROW    = 23
+Z4_HINT_LEN     = 15            ; "RUN/STOP = BACK", zone 4 only
 
 ; B and Q are matrix indexes (row * 8 + column), so shift and layout
 ; do not move them. F and J are the home-row index fingers.
@@ -325,6 +344,10 @@ MOD_TEACH       = 5
 MOD_SPRITE      = 6
 MOD_ZONE3       = 7
 MOD_CHR3        = 8
+MOD_ZONE4       = 9
+MOD_CHR4        = 10
+MOD_ZONE5       = 11
+MOD_CHR5        = 12
 
 ; Map screen: font at $A000. Every other screen stores D018_VALUE.
 MAP_D018        = $18
@@ -332,12 +355,15 @@ MAP_FONT        = $A000
 
 ; jsr here. loader.s keeps a jump at this address.
 LOAD_MODULE     = $C003
+MAP_BARS        = $C006
+MAP_KEYS        = $C009
+MAP_SYNC        = $C00C
 
 ; Map image. Unpacked at MAP_BASE by the zone file. The header is 16
 ; bytes, then 1000 screen bytes, 1000 colour bytes, then nodes.
 ;   header +0 zone, +1 bg, +2 mc1, +3 mc2, +4 node count,
 ;   +5 start node, +6 stop count, +8 route offset from MAP_BASE.
-;   +12/+13 meteor-word blob offset (zone 3 only, 0 elsewhere).
+;   +12/+13 meteor-word blob offset (zones 3, 4, and 5, 0 elsewhere).
 ; A node is 18 bytes:
 ;   +0 type, +1 col, +2 row, +3 pass index ($FF if none),
 ;   +4 lesson number, +5 four neighbours, +9 four route indexes,
@@ -371,7 +397,7 @@ DIR_RIGHT       = 3
 ; How many zones have a map file. A later zone can be "open" and
 ; still have nothing to load.
 ZONE_MAX        = 8
-ZONE_MAPS       = 3
+ZONE_MAPS       = 5
 
 ; One cell step every N frames. Short paths stay quick in the tests.
 WALK_EVERY      = 2
@@ -435,6 +461,8 @@ TUN_LEN         = 6
 ZONE1_NAME_LEN  = 11
 ZONE2_NAME_LEN  = 9
 ZONE3_NAME_LEN  = 10
+ZONE4_NAME_LEN  = 10
+ZONE5_NAME_LEN  = 9
 
 ; Progress RAM, shaped for the stage-4 student file.
 ;   prog_ver +0  version (PROG_FILE_VER)
@@ -458,7 +486,7 @@ STOPS_SCORED    = 7
 ; pass index, so a stop never matches prog_passed and the frontier
 ; never advances. prog_open opens every zone that has a map file.
 PLAY_ALL_PASSED = 8
-PLAY_OPEN_ZONES = (1 << ZONE_MAPS) - 1    ; 7, zones 1 to 3
+PLAY_OPEN_ZONES = (1 << ZONE_MAPS) - 1    ; 31, zones 1 to 5
 
 ; Lesson text lives in the zone image. Header bytes 10 and 11 are the
 ; directory's offset from MAP_BASE. A drill holds the cursor on a wrong
@@ -776,24 +804,34 @@ MET_DROP        = 4
 MET_CITY        = 21
 MET_CANNON      = 22
 MET_BLAST_N     = 20
+; Quota per zone. Zone 5's round is Fishing: six catches end it, so
+; its quota is shorter than zone 4's, not longer.
 MET_Z1_QUOTA    = 8
 MET_Z2_QUOTA    = 10
 MET_Z3_QUOTA    = 12
+MET_Z4_QUOTA    = 14
+MET_Z5_QUOTA    = 6
 MET_Z1_EVERY    = 36
 MET_Z2_EVERY    = 24
 MET_Z3_EVERY    = 18
+MET_Z4_EVERY    = 15
+MET_Z5_EVERY    = 12
 MET_TITLE_COL   = 13
 MET_TITLE_LEN   = 13
 MET_ZONE_COL    = 33
 MET_HINT_COL    = 10
 MET_HINT_LEN    = 20
 MET_NAME_LEN    = 6
+MET_FISH_LEN    = 7                 ; "FISHING", the zone 5 result title
 MET_MC1         = 9
 MET_MC2         = 6
 TILE_GRASS      = 28
+TILE_WATER      = 29
 TILE_TREE       = 30
 TILE_ROCK       = 31
 ; 13 is green 5 with bit 3 set, so the grass and the tree are multicolor.
 ; 15 is yellow 7 with bit 3 set, so the rock is multicolor.
+; 14 is blue 6 with bit 3 set: the zone 5 lake under the fishing words.
 CITY_GRASS      = 13
 CITY_ROCK       = 15
+CITY_WATER      = 14
