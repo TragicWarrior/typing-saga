@@ -37,6 +37,34 @@ ROWS = (
 )
 
 
+def outline_rows(rows):
+    """Black ring drawn one pixel up and left of the white pointer.
+
+    A pixel is set when the white shape has ink in the 3x3 around the
+    source pixel this one covers. The white sprite is drawn on top, so
+    only the ring shows.
+    """
+    src = [[ch == "#" for ch in row] for row in rows]
+    height = len(src)
+    width = len(src[0])
+    out = []
+    for y in range(height):
+        chars = []
+        for x in range(width):
+            hit = False
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    sy = y - 1 + dy
+                    sx = x - 1 + dx
+                    if 0 <= sy < height and 0 <= sx < width and src[sy][sx]:
+                        hit = True
+            chars.append("#" if hit else ".")
+        out.append("".join(chars))
+    if not out[0].startswith("#"):
+        raise SystemExit("outline misses the pixel above-left of the tip")
+    return tuple(out)
+
+
 def pack(rows):
     """Three bytes per row, high bit on the left. Pad to 64."""
     data = bytearray()
@@ -143,13 +171,21 @@ def main():
     rab = os.path.join(os.path.dirname(OUT), "rabbit.bin")
     with open(rab, "wb") as fh:
         fh.write(rab_data)
+    line = pack(outline_rows(ROWS))
+    # Slot 15 sits at $83C0. Slots 12-14 stay zero here; the rabbit
+    # mirror uses them as scratch after the module is unpacked.
     combined = os.path.join(os.path.dirname(OUT), "sprites.bin")
+    image = bytearray(0x400)
+    image[0:64] = spr
+    image[64:64 + len(trav_data)] = trav_data
+    image[64 + len(trav_data):64 + len(trav_data) + len(flop_data)] = flop_data
+    rab_at = 64 + len(trav_data) + len(flop_data)
+    image[rab_at:rab_at + len(rab_data)] = rab_data
+    image[15 * 64:15 * 64 + 64] = line
     with open(combined, "wb") as fh:
-        fh.write(spr)
-        fh.write(trav_data)
-        fh.write(flop_data)
-        fh.write(rab_data)
+        fh.write(image)
     write_png(FLOPPY, os.path.join(ROOT, "build", "shots", "floppy.png"))
+    write_png(outline_rows(ROWS), os.path.join(ROOT, "build", "shots", "pointer-line.png"))
 
 
 if __name__ == "__main__":

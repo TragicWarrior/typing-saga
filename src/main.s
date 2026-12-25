@@ -19,6 +19,16 @@ iface:  .res 1          ; resting colour of the cell being painted
 ptr:    .res 2
 cptr:   .res 2
 tmp:    .res 1
+; The draw_text scratch lives here so every reference is two bytes
+; instead of three. BSS keeps six bytes of padding where these sat,
+; so the addresses pinned in constants.inc (MAP_PHASE and after)
+; do not move.
+draw_row:   .res 1
+draw_col:   .res 1
+draw_len:   .res 1
+draw_ink:   .res 1
+draw_rev:   .res 1
+draw_i:     .res 1
 
 .segment "BSS"
 matrix_now:     .res 8
@@ -63,12 +73,7 @@ menu_hi:        .res 8
 menu_len:       .res 8
 menu_row:       .res 8
 menu_col:       .res 8
-draw_row:       .res 1
-draw_col:       .res 1
-draw_len:       .res 1
-draw_ink:       .res 1
-draw_rev:       .res 1
-draw_i:         .res 1
+        .res 6                  ; was draw_row..draw_i, now zero page
 
 ; Student progress. Layout is documented at PROG_FILE_VER in constants.
 prog_ver:       .res 1
@@ -102,15 +107,22 @@ path_i:         .res 1
 path_nodes:     .res 9
 bfs_q:          .res 9
 bfs_par:        .res 9
-tunnel_id:      .res 4
-dbg_pass:       .res 1
+tunnel_id:      .res 5          ; one byte per mapped zone; dbg_pass moved so this can grow
 dbg_stars:      .res 1
 teach_loaded:   .res 1          ; TEACH module is resident at $A802
 teach_play:     .res 1          ; teacher is playing a lesson, not reviewing
 
 met_hop_col:    .res 1          ; meteor cannon rabbit column
+map_phase:      .res 1          ; 0 keyboard, 1 zone floor, 2 status bar
+scan_busy:      .res 1          ; keyboard IRQ is running; a nested bar must not re-enter it
+map_bg_latch:   .res 1          ; zone colour last stored into $D021 for the floor
+dbg_pass:       .res 1          ; kept after the latches so MAP_PHASE stays put
 
 .segment "CODE"
+
+.assert screen_id = SCREEN_ID, error, "SCREEN_ID is stale"
+.assert map_phase = MAP_PHASE, error, "MAP_PHASE is stale"
+.assert map_bg_latch = MAP_BG_LATCH, error, "MAP_BG_LATCH is stale"
 
 ; main: screen off, copy the pictures, then the IRQ, then the echo loop.
 main:
@@ -157,6 +169,7 @@ main:
 ; Drain the IRQ queue. The IRQ only records events; the screen write
 ; happens here so the two never share a pointer.
 main_loop:
+        jsr MAP_SYNC
         jsr poll_walk
         jsr poll_pass
         jsr poll_lesson

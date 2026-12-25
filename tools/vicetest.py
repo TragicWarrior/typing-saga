@@ -355,9 +355,30 @@ def peek_chars(mon, addr, n):
     return bytes(b & 0x7F for b in mon.peek(addr, n))
 
 
-def vic_color(mon, addr):
-    """VIC colour registers read back with the high nibble set."""
-    return mon.peek(addr)[0] & 15
+def map_floor(mon, lab):
+    """Zone colour last written while the raster was on the map picture.
+
+    The monitor stops the CPU on the top border, where $D021 is black
+    for the white title. Retries stay on that line, so they never see
+    the floor. map_sync records the colour it stores into $D021.
+    """
+    return mon.peek(lab["map_bg_latch"])[0]
+
+
+def vic_color(mon, addr, want=None, tries=1):
+    """VIC colour registers read back with the high nibble set.
+
+    On a map, $D021 is black during the title and the status row, and
+    the zone colour for the picture. A monitor read stops on the top
+    border, so it reports black. Map checks use map_floor for that.
+    """
+    last = None
+    for _ in range(tries):
+        last = mon.peek(addr)[0] & 15
+        if want is None or last == want:
+            return last
+        time.sleep(0.005)
+    return last
 
 
 def wait_settled_map(mon, lab, c, zone, name, start_i, start, timeout=15):
@@ -1527,6 +1548,212 @@ def check_meteor(disk, lab, c, by_name, check):
                   gross, acc, nxt, gmark, amark, gink, aink))
 
 
+def check_fishing(disk, lab, c, by_name, check):
+    """Zone 5's game node runs Fishing, not Meteor Shower. The picture
+    is still zone 1's, so this fakes prog_zone the way the zone 2 round
+    does, and builds a word blob in the free RAM below $6000 because
+    zone 5's words ride in the zone file. The lake replaces the city,
+    six catches pass the stop, and the result is titled FISHING."""
+    z1 = gen_map.build(os.path.join(ROOT, "maps", "zone1.txt"))
+    game_i, game = node_named(z1, gen_map.GAME)
+    # The word blob: the zone 5 digit ring, eight words of three to
+    # five characters, the same shape z5_blob writes into the zone file.
+    # The quota is under the table size, so no word repeats in a round.
+    digits = "47382910"
+    words = ["".join(
+        digits[(i % len(digits) + j) % len(digits)]
+        for j in range(3 + i % 3)) for i in range(8)]
+    blob = bytearray([len(words)])
+    for word in words:
+        blob.append(len(word))
+        blob += word.encode("ascii")
+    # The free gap below the map at $6000 holds the blob. It ends at
+    # $5FFF, so it never collides with RODATA, whose end moves as the
+    # program changes. The real z5 blob (121 bytes) is too big for the
+    # gap; this eight-word blob is not.
+    fish_blob = 0x6000 - len(blob)
+    with Emulator(disk, warp=False) as mon:
+        ready = wait_ready(mon, lab)
+        if ready is not True:
+            check("fishing_boot", False, str(ready))
+            return
+        for _ in range(4):
+            tap(mon, lab, by_name["return"])
+        got = wait_sid(mon, lab, c["SCR_MAP"])
+        if got != c["SCR_MAP"] or mon.peek(lab["prog_zone"])[0] != 1:
+            check("fishing_map", False,
+                  "id=%d zone=%d" % (got, mon.peek(lab["prog_zone"])[0]))
+            return
+        check("fishing_map", True)
+        # Zone 5 reads its quota from met_params and its words from the
+        # blob the map header points at. The resident header is zone
+        # 1's, so the test writes the blob and the header offset
+        # itself: the header holds the offset from MAP_BASE and
+        # met_blob_ptr rebases it, so a blob below $6000 wraps.
+        # prog_passed is per zone: zone 5 is index 4, and the stop that
+        # must open is the game node's pass index in the resident zone
+        # 1 picture, exactly as the zone 2 round does.
+        fish_off = (fish_blob - c["MAP_BASE"]) & 0xFFFF
+        mon.poke_many(
+            [(fish_blob + i, b) for i, b in enumerate(blob)]
+            + [(c["MAP_BASE"] + c["MAP_MET"], fish_off & 0xFF),
+               (c["MAP_BASE"] + c["MAP_MET"] + 1, fish_off >> 8),
+               (lab["prog_zone"], 5),
+               (lab["prog_passed"] + 4, game["pass"])])
+        if not enter_meteor(mon, lab, c, by_name, game_i, freeze=False):
+            check("fishing_open", False,
+                  "id=%d" % mon.peek(lab["screen_id"])[0])
+            return
+        wait_frames(mon, lab, 2)
+        # The spawn interval is read before the freeze overwrites it;
+        # six frames stay inside the twelve-frame step, so the first
+        # word has not moved when the freeze lands.
+        every = mon.peek(c["MET_EVERY"])[0]
+        freeze_meteor(mon, lab, c)
+        quota = mon.peek(c["MET_QUOTA"])[0]
+        limit = mon.peek(c["MET_MAX"])[0]
+        title = peek_chars(mon, cell_addr(c, 0, c["MET_TITLE_COL"]),
+                           c["MET_FISH_LEN"])
+        hint = peek_chars(mon, cell_addr(c, 24, c["MET_HINT_COL"]),
+                          c["MET_HINT_LEN"])
+        zone_ch = peek_chars(mon, cell_addr(c, 0, c["MET_ZONE_COL"]), 2)
+        back = peek_chars(mon, cell_addr(
+            c, c["MET_BACK_ROW"], c["BACK_HINT_COL"]), c["BACK_HINT_LEN"])
+        water = mon.peek(c["SCREEN"] + c["MET_CITY"] * 40, 40)
+        water_ink = mon.peek(c["COLORRAM"] + c["MET_CITY"] * 40, 40)
+        bank_ink = mon.peek(c["COLORRAM"] + (c["MET_CITY"] + 1) * 40)[0]
+        check("fishing_screen",
+              quota == c["MET_Z5_QUOTA"]
+              and quota == 6
+              and every == c["MET_Z5_EVERY"]
+              and limit == 2
+              and title == b"FISHING"
+              and hint == b"TYPE THE LOWEST FISH"
+              and zone_ch == b"Z5"
+              and back == b"SHIFT+B = BACK"
+              and set(water) == {c["TILE_WATER"]}
+              # A colour cell's high nibble reads back as $F about half
+              # the time; RAM holds the right colour and the VIC shows
+              # only the low nibble, so mask it the way cell_ink and the
+              # meteor checks do.
+              and set(b & 15 for b in water_ink) == {c["CITY_WATER"]}
+              and (bank_ink & 15) == c["CITY_GRASS"],
+              "quota=%d every=%d max=%d title=%r hint=%r zone=%r back=%r "
+              "water=%s ink=%s bank=%d" % (
+                  quota, every, limit, title, hint, zone_ch, back,
+                  sorted(set(water)), sorted(set(water_ink)), bank_ink))
+        slot = meteor_falling(mon, c)
+        shown = b"" if slot is None else slot["text"]
+        check("fishing_words",
+              slot is not None
+              and 3 <= slot["len"] <= 5
+              and shown.decode("latin1") in words,
+              "slot=%s shown=%r want one of %s" % (slot, shown, words))
+        # Six catches: type every word until the quota ends the round.
+        problem = ""
+        misses = 0
+        deadline = time.time() + 90
+        while not problem:
+            if time.time() > deadline:
+                problem = "timeout spawned=%d id=%d" % (
+                    mon.peek(c["MET_SPAWNED"])[0],
+                    mon.peek(lab["screen_id"])[0])
+                break
+            if mon.peek(lab["screen_id"])[0] == c["SCR_RESULT"]:
+                break
+            slot = meteor_falling(mon, c)
+            if slot is None:
+                # A blast is not a falling word. A few frames finish it.
+                misses += 1
+                if misses > 4:
+                    problem = "no word, spawned=%d id=%d" % (
+                        mon.peek(c["MET_SPAWNED"])[0],
+                        mon.peek(lab["screen_id"])[0])
+                    break
+                wait_frames(mon, lab, 3)
+                continue
+            misses = 0
+            # Hold the word still while the keys go in, so the round
+            # does not wait out a fall per word.
+            freeze_meteor(mon, lab, c)
+            slot = meteor_falling(mon, c)
+            if slot is None:
+                continue
+            text = slot["text"].decode("latin1")
+            seen = mon.peek(c["MET_SPAWNED"])[0]
+            base = c["MET_SLOTS"] + slot["i"] * c["MET_WSIZE"]
+            type_word(mon, lab, by_name, text, arm_clock=(seen >= quota))
+            # The last tap already lets frames run, so a blast can
+            # finish before this peek. A still-falling word was not
+            # typed: the keys must have missed their glyph.
+            phase = mon.peek(base + c["W_PHASE"])[0]
+            pos = mon.peek(base + c["W_POS"])[0]
+            if phase == c["PHASE_FALL"] or pos < slot["len"]:
+                problem = "not blast %r phase=%d pos=%d spawned=%d" % (
+                    text, phase, pos, seen)
+                break
+            if phase == c["PHASE_BLAST"]:
+                lo = mon.peek(lab["frames"])[0]
+                mon.poke_many([
+                    (base + c["W_BLAST"], 1),
+                    (c["MET_EVERY"], 255),
+                    (c["MET_ACC"], 0),
+                    (c["MET_MARK"], lo),
+                ])
+                wait_frames(mon, lab, 3)
+            force_one_step(mon, lab, c)
+            if mon.peek(lab["screen_id"])[0] == c["SCR_RESULT"]:
+                break
+            spawned = mon.peek(c["MET_SPAWNED"])[0]
+            if spawned == seen and meteor_falling(mon, c) is None:
+                # A word before the quota must spawn on that one step.
+                # The last word leaves an empty sky. Grading runs on
+                # the next fall step, which a three-frame window can
+                # miss, and the freeze then throws the step away.
+                if seen >= quota:
+                    lo = mon.peek(lab["frames"])[0]
+                    mon.poke_many([
+                        (c["MET_EVERY"], 1),
+                        (c["MET_ACC"], 0),
+                        (c["MET_MARK"], (lo - 1) & 0xFF),
+                    ])
+                    sid = mon.peek(lab["screen_id"])[0]
+                    end = time.time() + 5
+                    while sid != c["SCR_RESULT"] and time.time() < end:
+                        wait_frames(mon, lab, 2)
+                        sid = mon.peek(lab["screen_id"])[0]
+                    if sid == c["SCR_RESULT"]:
+                        break
+                problem = "no spawn after %r spawned=%d id=%d run=%d" % (
+                    text, spawned,
+                    mon.peek(lab["screen_id"])[0],
+                    mon.peek(c["MET_RUN"])[0])
+                break
+        if problem:
+            check("fishing_pass", False, problem)
+            return
+        title = peek_chars(mon, cell_addr(
+            c, c["TITLE_ROW"], c["TITLE_NAME_COL"]), c["MET_FISH_LEN"])
+        verdict = peek_chars(mon, cell_addr(c, c["RES_PASS_ROW"], 1),
+                             c["RES_PASS_LEN"])
+        spawned = mon.peek(c["MET_SPAWNED"])[0]
+        gross = mon.peek(lab["sess_gross"])[0]
+        acc = mon.peek(lab["sess_acc"])[0]
+        stars_n = mon.peek(lab["sess_stars"])[0]
+        errs = mon.peek(lab["les_errors"])[0]
+        check("fishing_pass",
+              mon.peek(lab["screen_id"])[0] == c["SCR_RESULT"]
+              and spawned == c["MET_Z5_QUOTA"]
+              and title == b"FISHING"
+              and verdict == b"PASSED"
+              and cell_ink(mon, c, c["RES_PASS_ROW"], 1) == c["LES_OK"]
+              and errs == 0 and acc == 100 and gross >= 10 and stars_n >= 1,
+              "id=%d spawned=%d title=%r verdict=%r gross=%d acc=%d "
+              "stars=%d err=%d" % (
+                  mon.peek(lab["screen_id"])[0], spawned, title, verdict,
+                  gross, acc, stars_n, errs))
+
+
 def review_rows_expected(c, got):
     """Rows of the teacher review screen for one decoded student file:
     a list of (row, 40 screen bytes). Mirrors show_review: zone name,
@@ -1971,10 +2198,10 @@ def check_teacher_pwchange(disk, lab, c, by_name, check):
 
 def check_teacher_play(disk, lab, c, by_name, check):
     """The teacher plays any lesson with no gates. Play lessons opens the
-    map with every stop open in both zones, saves nothing (stu_on stays 0,
-    so the student files are untouched), and BACK returns to the teacher
-    home instead of the student menu. The normal teacher flow still works
-    after a play session."""
+    world list first. Every stop is open, nothing is saved (stu_on stays
+    0, so the student files are untouched), and BACK from the map returns
+    to the teacher home instead of the student menu. The normal teacher
+    flow still works after a play session."""
     rdisk = os.path.join(ROOT, "build", "teacher-play.d64")
     shutil.copyfile(disk, rdisk)
     try:
@@ -1988,6 +2215,9 @@ def check_teacher_play(disk, lab, c, by_name, check):
     z1 = gen_map.build(os.path.join(ROOT, "maps", "zone1.txt"))
     z2 = gen_map.build(os.path.join(ROOT, "maps", "zone2.txt"))
     z3 = gen_map.build(os.path.join(ROOT, "maps", "zone3.txt"))
+    z4 = gen_map.build(os.path.join(ROOT, "maps", "zone4.txt"))
+    z5 = gen_map.build(os.path.join(ROOT, "maps", "zone5.txt"))
+    worlds = (z1, z2, z3, z4, z5)
     start_i, start_node = node_named(z1, gen_map.START)
     game_i, _game = node_named(z1, gen_map.GAME)
     tun_i, _tun = node_named(z1, gen_map.TUNNEL)
@@ -2047,8 +2277,33 @@ def check_teacher_play(disk, lab, c, by_name, check):
               "id=%d %r count=%d" % (
                   sid, got, mon.peek(lab["menu_count"])[0]))
 
-        # Play lessons: the map opens with every stop open, nothing saved.
+        # Play lessons: the world list opens. Picking Home Meadow then
+        # enters that map with every stop open and nothing saved.
         click(mon, c["WHO_ROW0"] + 2)
+        sid = wait_sid(mon, lab, c["SCR_TUNNEL"], timeout=30)
+        listed = []
+        for i, zone in enumerate(worlds):
+            row = c["MENU_ITEM0_ROW"] + 2 * i
+            listed.append(bytes(peek_chars(
+                mon, cell_addr(c, row, c["MENU_ITEM_COL"]),
+                len(zone["name"]))))
+        ids = list(mon.peek(lab["tunnel_id"], c["ZONE_MAPS"]))
+        check("tplay_worlds",
+              sid == c["SCR_TUNNEL"]
+              and listed == [z["name"].encode() for z in worlds]
+              and mon.peek(lab["menu_count"])[0] == c["ZONE_MAPS"] + 1
+              and ids == list(range(1, c["ZONE_MAPS"] + 1))
+              and mon.peek(lab["dbg_pass"])[0] == 0
+              and mon.peek(lab["teach_play"])[0] == 1
+              and mon.peek(lab["stu_on"])[0] == 0
+              and mon.peek(lab["prog_open"])[0] == play_open,
+              "id=%d %r count=%d ids=%s pass=%d play=%d on=%d open=%d" % (
+                  sid, listed, mon.peek(lab["menu_count"])[0], ids,
+                  mon.peek(lab["dbg_pass"])[0],
+                  mon.peek(lab["teach_play"])[0],
+                  mon.peek(lab["stu_on"])[0],
+                  mon.peek(lab["prog_open"])[0]))
+        tap(mon, lab, by_name["return"])
         sid = wait_sid(mon, lab, c["SCR_MAP"], timeout=30)
         settled = wait_settled_map(
             mon, lab, c, 1, z1["name"], start_i, start_node)
@@ -2179,6 +2434,8 @@ def check_teacher_play(disk, lab, c, by_name, check):
         tap(mon, lab, by_name["B"], shift=1)
         wait_sid(mon, lab, c["SCR_THOME"], timeout=15)
         click(mon, c["WHO_ROW0"] + 2)
+        wait_sid(mon, lab, c["SCR_TUNNEL"], timeout=30)
+        tap(mon, lab, by_name["return"])
         sid = wait_sid(mon, lab, c["SCR_MAP"], timeout=30)
         stars = sum(mon.peek(lab["prog_stars"], 64))
         check("tplay_after_review",
@@ -3162,6 +3419,22 @@ def main():
         sh = mon.peek(0xD010)[0]
         check("mouse_sprite", sx == 124 and sy == 130 and (sh & 1) == 0,
               "sprite %d,%d hi=%02x" % (sx, sy, sh))
+        # Sprite 4 is the black outline, one pixel up and left of the
+        # white pointer, hires, and it does not take the rabbit's colours.
+        ox = mon.peek(0xD008)[0]
+        oy = mon.peek(0xD009)[0]
+        check("mouse_outline",
+              ox == 123 and oy == 129
+              and (mon.peek(0xD010)[0] & 0x10) == 0
+              and (mon.peek(0xD015)[0] & 0x11) == 0x11
+              and (mon.peek(0xD01C)[0] & 0x10) == 0
+              and vic_color(mon, 0xD027) == c["COL_POINTER"]
+              and vic_color(mon, 0xD02B) == c["COL_POINTER_LINE"]
+              and mon.peek(c["SCREEN"] + 0x03FC)[0] == c["PTR_LINE_SLOT"],
+              "outline %d,%d d015=%02x d01c=%02x col %d %d slot=%d" % (
+                  ox, oy, mon.peek(0xD015)[0], mon.peek(0xD01C)[0],
+                  vic_color(mon, 0xD027), vic_color(mon, 0xD02B),
+                  mon.peek(c["SCREEN"] + 0x03FC)[0]))
 
         mon.poke_many([
             (lab["flop_hold"], 1),
@@ -3670,7 +3943,7 @@ def main():
         chr1 = bytes(mon.peek(c["MAP_FONT"], 2048))
         check("map_zone1",
               mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
-              and vic_color(mon, 0xD021) == z1["bg"]
+              and map_floor(mon, lab) == z1["bg"]
               and zone_name == z1["name"].encode()
               and mon.peek(lab["map_node"])[0] == z1["start"]
               and (mon.peek(0xD015)[0] & 2) == 2
@@ -3687,7 +3960,7 @@ def main():
               and vic_color(mon, 0xD02A) == c["RAB_BODY_COL"],
               "id=%d bg=%d %r node=%d sprite %d,%d hi=%02x body %d,%d "
               "d018=%02x mc=%02x colours %d %d %d %d chr=%s" % (
-                   mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021),
+                   mon.peek(lab["screen_id"])[0], map_floor(mon, lab),
                    zone_name, mon.peek(lab["map_node"])[0], sx, sy, sh,
                    s3x, s3y, d018, mon.peek(0xD01C)[0],
                    vic_color(mon, 0xD025), vic_color(mon, 0xD026),
@@ -4164,11 +4437,11 @@ def main():
         tap(mon, lab, by_name["stop"])
         check("lesson_back_map",
               mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
-              and vic_color(mon, 0xD021) == z1["bg"]
+              and map_floor(mon, lab) == z1["bg"]
               and mon.peek(lab["prog_passed"])[0] == 0
               and (mon.peek(0xD018)[0] & 0xFE) == c["MAP_D018"],
               "id=%d bg=%d passed=%d d018=%02x" % (
-                  mon.peek(lab["screen_id"])[0], vic_color(mon, 0xD021),
+                  mon.peek(lab["screen_id"])[0], map_floor(mon, lab),
                   mon.peek(lab["prog_passed"])[0], mon.peek(0xD018)[0]))
         wait_frames(mon, lab, 3)
         check("music_back_on", mon.peek(lab["music_on"])[0] == 1,
@@ -4369,7 +4642,7 @@ def main():
         check("zone2",
               mon.peek(lab["prog_zone"])[0] == 2
               and mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
-              and vic_color(mon, 0xD021) == z2["bg"]
+              and map_floor(mon, lab) == z2["bg"]
               and ridge == z2["name"].encode()
               and mon.peek(lab["map_node"])[0] == z2_start_i
               and sx == want_x and sy == want_y and (sh & 2) == want_hi
@@ -4378,7 +4651,7 @@ def main():
               "zone=%d id=%d bg=%d %r node=%d sprite %d,%d hi=%02x "
               "d018=%02x chr=%s" % (
                   mon.peek(lab["prog_zone"])[0], mon.peek(lab["screen_id"])[0],
-                  vic_color(mon, 0xD021), ridge, mon.peek(lab["map_node"])[0],
+                  map_floor(mon, lab), ridge, mon.peek(lab["map_node"])[0],
                   sx, sy, sh, mon.peek(0xD018)[0], chr2 == z2["charset"]))
         check("shot_zone2", shot(mon, os.path.join(shots, "07_zone2.png")))
 
@@ -4410,11 +4683,11 @@ def main():
         meadow = peek_chars(mon, cell_addr(c, 0, name_col), len(z1["name"]))
         check("tunnel_home",
               mon.peek(lab["prog_zone"])[0] == 1
-              and vic_color(mon, 0xD021) == z1["bg"]
+              and map_floor(mon, lab) == z1["bg"]
               and meadow == b"HOME MEADOW"
               and mon.peek(lab["map_node"])[0] == z1["start"],
               "zone=%d bg=%d %r node=%d" % (
-                  mon.peek(lab["prog_zone"])[0], vic_color(mon, 0xD021),
+                  mon.peek(lab["prog_zone"])[0], map_floor(mon, lab),
                   meadow, mon.peek(lab["map_node"])[0]))
 
         # Click-walk checks. A click hops the road toward the target
@@ -4527,7 +4800,7 @@ def main():
         check("zone3",
               mon.peek(lab["prog_zone"])[0] == 3
               and mon.peek(lab["screen_id"])[0] == c["SCR_MAP"]
-              and vic_color(mon, 0xD021) == z3["bg"]
+              and map_floor(mon, lab) == z3["bg"]
               and dunes == z3["name"].encode()
               and mon.peek(lab["map_node"])[0] == z3_start_i
               and sx == want_x and sy == want_y and (sh & 2) == want_hi
@@ -4536,7 +4809,7 @@ def main():
               and mon.peek(lab["prog_open"])[0] == 7
               and mon.peek(lab["prog_passed"] + 1)[0] == 7,
               "zone=%d bg=%d %r node=%d open=%d p1=%d d018=%02x chr=%s" % (
-                  mon.peek(lab["prog_zone"])[0], vic_color(mon, 0xD021),
+                  mon.peek(lab["prog_zone"])[0], map_floor(mon, lab),
                   dunes, mon.peek(lab["map_node"])[0],
                   mon.peek(lab["prog_open"])[0],
                   mon.peek(lab["prog_passed"] + 1)[0],
@@ -4581,6 +4854,9 @@ def main():
     if not fails:
         time.sleep(0.5)
         check_meteor(disk, lab, c, by_name, check)
+    if not fails:
+        time.sleep(0.5)
+        check_fishing(disk, lab, c, by_name, check)
     if not fails:
         time.sleep(0.5)
         check_teacher_review(disk, lab, c, by_name, check)

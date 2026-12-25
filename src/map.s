@@ -12,10 +12,6 @@ lesson_title:
 lesson_digit:
         .byte "1"
         .byte "   "
-soon_msg:
-        .byte "COMING SOON"
-gate_msg:
-        .byte "ZONE GATE"
 tun_title:
         .byte "TUNNEL"
 zone_nm1:
@@ -24,20 +20,24 @@ zone_nm2:
         .byte "TOP RIDGE"
 zone_nm3:
         .byte "SAND DUNES"
+zone_nm4:
+        .byte "SNOW FIELD"
+zone_nm5:
+        .byte "PINE LAKE"
 ; The tunnel and the teacher screens walk these tables. Index by
 ; zone number minus one.
 zone_lo:
-        .byte <zone_nm1, <zone_nm2, <zone_nm3
+        .byte <zone_nm1, <zone_nm2, <zone_nm3, <zone_nm4, <zone_nm5
 zone_hi:
-        .byte >zone_nm1, >zone_nm2, >zone_nm3
+        .byte >zone_nm1, >zone_nm2, >zone_nm3, >zone_nm4, >zone_nm5
 zone_len:
-        .byte ZONE1_NAME_LEN, ZONE2_NAME_LEN, ZONE3_NAME_LEN
+        .byte ZONE1_NAME_LEN, ZONE2_NAME_LEN, ZONE3_NAME_LEN, ZONE4_NAME_LEN, ZONE5_NAME_LEN
 ; Zone number to module id. The id is not the zone number: module 3
 ; is the Home Meadow charset, so the lookup is the table's job.
 zone_mod:
-        .byte MOD_ZONE1, MOD_ZONE2, MOD_ZONE3
+        .byte MOD_ZONE1, MOD_ZONE2, MOD_ZONE3, MOD_ZONE4, MOD_ZONE5
 zone_chr:
-        .byte MOD_CHR1, MOD_CHR2, MOD_CHR3
+        .byte MOD_CHR1, MOD_CHR2, MOD_CHR3, MOD_CHR4, MOD_CHR5
 st_start:
         .byte "START"
 st_tunnel = tun_title
@@ -97,13 +97,15 @@ quit_map:
 ; every zone is open (passed index 8 is past the last stop, so the
 ; frontier never advances), every zone with a map is reachable, and
 ; nothing is saved: stu_on stays 0, so leave_map's stu_save is a
-; no-op. BACK from
-; the map returns to the teacher home (see leave_map).
+; no-op. The tunnel list comes up first so the teacher picks the
+; world. BACK from that list, before a world is loaded, returns to
+; the teacher home. BACK from the map does too (see leave_map).
 teach_play_start:
         jsr stu_fresh           ; clears stars/bests, zone 1, node none
         lda #0
         sta stu_on              ; stu_fresh set it to 1
         sta name_len            ; no student name
+        sta zone_loaded         ; picker Back must not reopen a map
         lda #PLAY_OPEN_ZONES
         sta prog_open           ; stu_fresh opened zone 1 only
         lda #PLAY_ALL_PASSED
@@ -117,8 +119,7 @@ teach_play_start:
         sta prog_passed + 7
         lda #1
         sta teach_play
-        jsr load_zone
-        jmp show_map
+        jmp show_tunnel
 
 ; save_face: a finished black frame with the floppy, screen on.
 ; DEN hides sprites, so the icon is shown only after the frame is
@@ -1221,15 +1222,16 @@ map_status:
 @les:   jmp bar_lesson
 
 ; bar_put: A/X point at the string, Y is the length. draw_col is set.
-; Ink is black. The glyphs are already reversed in the map charset.
+; Ink is white. A set bit in the map charset is the ink.
 bar_put:
         sta ptr
         stx ptr + 1
         sty draw_len
         lda #24
         sta draw_row
-        lda #0
+        lda #1
         sta draw_ink
+        lda #2                  ; skip spaces; the bar cell stays black
         sta draw_rev
         jmp draw_text
 
@@ -1304,7 +1306,7 @@ bar_lesson:
         clc
         adc #>(COLORRAM - SCREEN)
         sta cptr + 1
-        lda #0
+        lda #1                  ; white, same ink as the status words
         sta (cptr),y
         pla
         sta cptr + 1
@@ -1338,7 +1340,7 @@ bar_lesson:
         clc
         adc #>(COLORRAM - SCREEN)
         sta cptr + 1
-        lda #0
+        lda #1                  ; white star on the black status row
         sta (cptr),y
         pla
         sta cptr + 1
@@ -1492,11 +1494,20 @@ tunnel_go:
         jsr stu_save
         jsr show_map
         jmp disk_msg
-@back:  jmp show_map
+@back:  lda zone_loaded
+        bne @map
+        lda teach_play
+        beq @map
+        lda #0
+        sta teach_play
+        jmp show_thome
+@map:   jmp show_map
 
 ; poll_pass: dbg_pass marks the stop under the traveller when that
 ; stop is the next one. dbg_stars is clamped to 0..3. Passing the
-; gate opens the next zone. A zone with no map file stays put.
+; gate opens the next zone. A zone with no map file stays put: the
+; ZONE_MAPS test comes before the open bit is set, so the last
+; mapped zone's gate opens nothing.
 poll_pass:
         lda zone_loaded
         beq @out
@@ -1531,15 +1542,12 @@ poll_pass:
         cmp MAP_BASE + 6
         bcc @show
         lda prog_zone
-        cmp #ZONE_MAX
+        cmp #ZONE_MAPS
         bcs @show
         tay
         lda bit_tab,y
         ora prog_open
         sta prog_open
-        lda prog_zone
-        cmp #ZONE_MAPS
-        bcs @show
         inc prog_zone
         lda #NODE_NONE
         sta prog_node

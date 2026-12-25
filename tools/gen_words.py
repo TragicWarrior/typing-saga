@@ -8,6 +8,7 @@ OUT = os.path.join(ROOT, "src", "gen", "metwords.inc")
 Z1 = set("asdfjkl")
 Z2 = Z1 | set("qwertyuiop")
 Z3 = Z2 | set("zxcvbnm")
+Z4 = Z3                     # all 26 letters, the same set zone 3 uses
 CAP = 24
 
 
@@ -51,6 +52,40 @@ def z3_blob():
     offset into map header bytes 12 and 13.
     """
     words = pick(load(), Z3, 4, 7)
+    out = bytearray([len(words)])
+    for word in words:
+        out.append(len(word))
+        out += word.encode("ascii")
+    return bytes(out)
+
+
+def z4_blob():
+    """Zone 4's meteor words: the same letters and the same lowercase
+    as zone 3. Capitals stay in the zone 4 lessons and the gate.
+    Same blob shape as z3_blob; gen_map.py stores it after the lesson
+    text and writes its offset into map header bytes 12 and 13."""
+    words = pick(load(), Z4, 4, 7)
+    out = bytearray([len(words)])
+    for word in words:
+        out.append(len(word))
+        out += word.encode("ascii")
+    return bytes(out)
+
+
+def z5_blob():
+    """Zone 5's meteor words: number strings from the eight digits the
+    zone teaches, three to five characters, walked around the digit
+    ring so all CAP words differ without a seed: the (start, length)
+    pair of every word is unique, and the ring has no shorter period.
+    Same blob shape as z3_blob; gen_map.py stores it after the lesson
+    text and writes its offset into map header bytes 12 and 13."""
+    digits = "47382910"   # zone 5's keys: index, middle, ring, pinky
+    words = []
+    for i in range(CAP):
+        length = 3 + i % 3
+        start = i % len(digits)
+        words.append("".join(
+            digits[(start + j) % len(digits)] for j in range(length)))
     out = bytearray([len(words)])
     for word in words:
         out.append(len(word))

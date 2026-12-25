@@ -1,0 +1,35 @@
+# Snow Field. $D021 is white so the ground reads as snow.
+# B is a pine, T a snow bank, H a peak. The gate is a tower (X).
+# No water. Road, stops, and the gate stay on the same cells as
+# Sand Dunes.
+name SNOW FIELD
+d021 1
+d022 15
+d023 11
+style ridge
+col ground 1
+col tuft 15
+col bush 11
+col tree 15
+col flowers 15
+col hill 15
+col water 3
+col road 0
+col fort 11
+col cave 11
+col panel 11
+col start 0
+col game 6
+col passed 5
+layout
+..BBT......HH......
+..U==S===1.HH...F..
+.....BBB.=......T..
+..BBB....=..TT.....
+..BBB....2====G..F.
+.......F......=..B.
+BBB....T......=.B..
+.F..BB..4=====3....
+T..TT...=..........
+...XX===5..BB......
+...XX..............

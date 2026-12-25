@@ -3,9 +3,10 @@
 
 Multicolor character mode. A map cell is 4x8 MC pixels:
 '.' = $D021, 'k' = $D022, 'w' = $D023, 'c' = colour RAM 0-7 with bit 3 set.
-Text cells are hires and stored already reversed: a set bit is black
-(colour RAM 0) and a clear bit is the background, so the bars match the
-approved reference. The map is 19x11 metatiles of 2x2 cells.
+Text cells are hires. A set bit is the ink and a clear bit is $D021.
+The frame is black. The zone name and the status line are white on
+every map: the raster IRQ holds $D021 black on those two rows, and
+this preview does the same. The map is 19x11 metatiles of 2x2 cells.
 
     python3 tools/gen_mapart.py --png
 """
@@ -1190,12 +1191,13 @@ def render(px, ccol, regs, texts, sprite=None, sprite_pos=None, scale=2):
         for cx in range(40):
             if (cx, cy) in texts:
                 code, ink = texts[(cx, cy)]
+                block = _text_bytes(font, code)
+                paper = PAL[0] if cy in (0, 24) else bg
                 for y in range(8):
-                    byte = font[code * 8 + y]
+                    byte = block[y]
                     for x in range(8):
                         on = byte & (0x80 >> x)
-                        # Reverse: ink everywhere except the letter.
-                        p[cx * 8 + x, cy * 8 + y] = bg if on else PAL[ink]
+                        p[cx * 8 + x, cy * 8 + y] = PAL[ink] if on else paper
                 continue
             # Own colour is the low 3 bits, the same as the VIC.
             # Palette entries 8-15 are not a multicolor ink.
@@ -1219,20 +1221,24 @@ def render(px, ccol, regs, texts, sprite=None, sprite_pos=None, scale=2):
     return img.resize((320 * scale, 200 * scale), Image.NEAREST)
 
 
-def bars(name, status, ink=BLACK):
-    """Frame: black top bar with the zone name, side bars, status bar."""
+def bars(name, status, ink=WHITE):
+    """Black frame. The zone name and the status line are white."""
     t = {}
     for cx in range(40):
-        t[(cx, 0)] = (32, ink)
-        t[(cx, 23)] = (32, ink)
-        t[(cx, 24)] = (32, ink)
+        t[(cx, 0)] = (32, BLACK)
+        t[(cx, 23)] = (32, BLACK)
+        t[(cx, 24)] = (32, BLACK)
     for cy in range(25):
-        t[(0, cy)] = (32, ink)
-        t[(39, cy)] = (32, ink)
+        t[(0, cy)] = (32, BLACK)
+        t[(39, cy)] = (32, BLACK)
     x0 = (40 - len(name)) // 2
     for i, ch in enumerate(name):
+        if ch == " ":
+            continue
         t[(x0 + i, 0)] = (glyphs.code_of(ch), ink)
     for i, ch in enumerate(status):
+        if ch == " ":
+            continue
         if ch == "*":
             code = glyphs.STAR
         elif ch == "o":
@@ -1243,18 +1249,17 @@ def bars(name, status, ink=BLACK):
     return t
 
 
-# Hollow star as it should appear: clear bits are the background outline,
-# set bits are the black bar. XOR of the font's outline glyph filled the
-# star in, so this bitmap is stored as the displayed shape.
+# Hollow star. Set bits are the white outline. Clear bits are the
+# background, the same way the other map letters are drawn.
 HOLLOW_STAR = bytes((
-    0b11100111,
-    0b11011011,
-    0b10100101,
-    0b01111110,
-    0b10100101,
-    0b11011011,
-    0b11100111,
-    0b11111111,
+    0b00011000,
+    0b00100100,
+    0b01011010,
+    0b10000001,
+    0b01011010,
+    0b00100100,
+    0b00011000,
+    0b00000000,
 ))
 
 TEXT_CODES = (
@@ -1265,11 +1270,13 @@ TEXT_CODES = (
 
 
 def _text_bytes(font, code):
-    """Pre-reversed hires glyph. Set bit = black, clear bit = background."""
+    """Hires glyph. A set bit is the ink. Space is a solid black bar."""
     if code == glyphs.STAR_EMPTY:
         return HOLLOW_STAR
+    if code == 32:
+        return bytes([0xFF] * 8)
     raw = font[code * 8:code * 8 + 8]
-    return bytes(b ^ 0xFF for b in raw)
+    return raw
 
 
 def encode(px, ccol, texts):
@@ -1347,11 +1354,14 @@ def render_packed(screen, color, charset, regs, sprite=None, sprite_pos=None, sc
                         pix[cx * 8 + x * 2 + 1, cy * 8 + y] = col
             else:
                 ink_c = PAL[ink & 7]
+                # Rows 0 and 24 are the title and the status line. The
+                # IRQ holds $D021 black there, so clear bits are black.
+                paper = PAL[0] if cy in (0, 24) else bg
                 for y in range(8):
                     byte = block[y]
                     for x in range(8):
                         on = byte & (0x80 >> x)
-                        pix[cx * 8 + x, cy * 8 + y] = ink_c if on else bg
+                        pix[cx * 8 + x, cy * 8 + y] = ink_c if on else paper
     if sprite is not None:
         sx, sy = sprite_pos
         cols = {"a": PAL[regs["d025"]], "b": PAL[regs["d026"]], "s": PAL[regs["spr"]]}

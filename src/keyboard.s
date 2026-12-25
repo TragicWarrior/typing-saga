@@ -27,12 +27,25 @@ install_irq:
         sta $d01a
         rts
 
-; irq: one pass per frame, about 60 Hz on NTSC. A, X and Y were saved
-; by the KERNAL IRQ entry.
+; irq: the keyboard scan can run past the map split, and the mask
+; would block the bar until RTI. MAP_KEYS arms the bar and clears the
+; mask on a map. scan_busy keeps a nested bar from starting a second
+; scan. frames still advances once, on the outer pass.
 irq:
         lda #$ff
         sta $d019
+        lda map_phase
+        beq @keys
+        jmp MAP_BARS
+@keys:  lda scan_busy
+        bne @done
+        lda #1
+        sta scan_busy
+        jsr MAP_KEYS
         jsr keyboard_irq
+        sei
+        lda #0
+        sta scan_busy
         inc frames
         bne @done
         inc frames+1
@@ -161,7 +174,11 @@ edges_and_paint:
 @hold:  lda #1
         sta idown
 @paint: jsr paint_one
-@skip:  ldx index
+@skip:  lda index
+        and #$0f                ; 16 keys between floor-colour checks
+        bne @nopol
+        jsr MAP_SYNC
+@nopol: ldx index
         inx
         cpx #64
         bne @key
@@ -212,16 +229,28 @@ on_press:
 @right: lda #EV_RIGHT
         jmp queue_ev
 @not_clr:
-        ; SHIFT+B is BACK on every screen. Plain B is BACK wherever
-        ; letters are not being typed; on a typing screen it types a B.
-        ; The matrix index is the same key in both layouts. Q quits
-        ; only on the map. (Zone 4 will teach capitals: SHIFT+B has to
-        ; give way to a typed "B" on drills that contain one.)
+        ; Plain B is BACK wherever letters are not being typed; on a
+        ; typing screen it types a B. SHIFT+B is BACK on every screen
+        ; except a zone 4 lesson or Meteor game: Snow Field words are
+        ; all capitals, so there SHIFT+B gives way to the typed B,
+        ; which needs the shift. The matrix index is the same key in
+        ; both layouts. Q quits only on the map.
         lda index
         cmp #KEY_B
         bne @not_b
         jsr shifted
+        beq @b_plain
+        lda screen_id
+        cmp #SCR_LESSON
+        beq @b_zone
+        cmp #SCR_GAME
         bne @b_back
+@b_zone:
+        lda sess_zone
+        cmp #4
+        bne @b_back
+        jmp @char
+@b_plain:
         jsr typing_screen
         beq @char
 @b_back:

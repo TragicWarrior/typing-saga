@@ -8,9 +8,13 @@ and the gate use data/words.txt, which we wrote. No third-party list.
 PC home row is a s d f j k l ; and C64 uses : for that same pinky key.
 Zone 2 adds the top row in the same finger order as zone 1: index,
 middle, ring, pinky. Zone 3 adds the bottom row in that same order.
-Words use letters only, so both layouts share them. The gate repeats
-those words and the pinky key until it is long enough for a one-minute
-test, and never past 240 characters.
+Words use letters only, so both layouts share them. Zone 4 reviews the
+home row again in capitals: the drills, the words, and the gate filler
+all come out in capitals, which shift produces. Zone 5 is the number
+row: each drill pairs the two keys one finger covers, digits are plain
+on both layouts, and the lesson words and the gate text are number
+strings. The gate repeats those words and the pinky key until it is
+long enough for a one-minute test, and never past 240 characters.
 """
 
 import os
@@ -36,10 +40,21 @@ PAIRS = {
     1: ("fj", "dk", "sl", "a;"),
     2: ("ru", "ei", "wo", "qp"),
     3: ("vm", "c,", "x.", "z/"),
+    4: ("FJ", "DK", "SL", "A;"),
+    # Zone 5 is the number row: each drill pairs the two keys one
+    # finger covers. Digits are plain on both layouts, so the drills
+    # are shared and the C64 pinky drill is the same pair.
+    5: ("47", "38", "29", "10"),
 }
-C64_PINKY = {1: "a:", 2: "qp", 3: "z/"}
+C64_PINKY = {1: "a:", 2: "qp", 3: "z/", 4: "A:", 5: "10"}
 # The gate's spice is the zone's pinky letter, never the punctuation.
-GATE_PINKY = {1: ";", 2: "p", 3: "z"}
+GATE_PINKY = {1: ";", 2: "p", 3: "z", 4: "A", 5: "1"}
+# Zone 4 reviews the home row in capitals: the drills and the zone 3
+# words both come out in capitals, and the gate filler follows suit.
+CAPS = {4}
+# Zone 5's keys, in finger order: index, middle, ring, pinky. The
+# lesson words and the gate text are built from these digits.
+DIGITS = "47382910"
 HOME = set("asdfjkl")
 TOP = set("qwertyuiop")
 BOTTOM = set("zxcvbnm")
@@ -91,18 +106,62 @@ def words_for(letters, limit):
     return " ".join(chosen)
 
 
+def digit_pool():
+    """Number strings from zone 5's eight digits. Every two-digit pair
+    in finger order, then six three-digit mixes, interleaved so a short
+    cut still holds both lengths."""
+    pairs = [a + b for a in DIGITS for b in DIGITS if a != b]
+    trios = ["438", "729", "810", "374", "921", "280"]
+    words = []
+    for i in range(max(len(pairs), len(trios))):
+        if i < len(pairs):
+            words.append(pairs[i])
+        if i < len(trios):
+            words.append(trios[i])
+    return words
+
+
+def digits_for(limit):
+    """Digit words up to limit characters, the shape words_for has."""
+    chosen = []
+    size = 0
+    for word in digit_pool():
+        extra = len(word) if not chosen else len(word) + 1
+        if size + extra > limit:
+            continue
+        chosen.append(word)
+        size += extra
+    if len(chosen) < 4:
+        raise SystemExit("not enough digit words")
+    return " ".join(chosen)
+
+
 def letters_for(zone):
     if zone == 1:
         return set(HOME)
     if zone == 2:
         return set(HOME) | set(TOP)
+    # Zone 3 and the zone 4 review share every letter.
     return set(HOME) | set(TOP) | set(BOTTOM)
 
 
 def gate_text(zone, pinky):
     """Long enough that a careful typist is still going at one minute."""
+    if zone == 5:
+        # Numbers only: the digit words, then a digit filler, because
+        # the zone teaches the number row and nothing else.
+        base = digits_for(80)
+        spice = " " + (pinky * 3) + " " + pinky + " " + pinky * 2 + " "
+        text = base
+        while len(text) < GATE_MIN:
+            text += spice + base
+        return text[:MAX_LEN]
     base = words_for(letters_for(zone), 80)
     spice = " " + (pinky * 3) + " a" + pinky + " "
+    if zone in CAPS:
+        base = base.upper()
+        # A capitals zone takes capitals filler too, not the plain " a".
+        spice = spice.upper()
     text = base
     while len(text) < GATE_MIN:
         text += spice + base
@@ -123,7 +182,12 @@ def lesson_strings(zone):
             c64_pair = C64_PINKY[zone]
         c64 = drill(c64_pair)
         out.append((index + 1, 0, pc, c64))
-    words = words_for(letters_for(zone), 120)
+    if zone == 5:
+        words = digits_for(120)
+    else:
+        words = words_for(letters_for(zone), 120)
+        if zone in CAPS:
+            words = words.upper()
     out.append((5, 0, words, words))
     out.append((0, FLAG_GATE, gate_text(zone, pinky_pc), gate_text(zone, pinky_c64)))
     return out
@@ -213,10 +277,14 @@ def _check():
         "pc": set(tables["pc_plain"]),
         "c64": set(tables["c64_plain"]),
     }
-    for zone in (1, 2, 3):
+    for zone in (1, 2, 3, 4, 5):
         for ident, _flags, pc, c64 in lesson_strings(zone):
             for layout, text in (("pc", pc), ("c64", c64)):
-                missing = [ch for ch in text if ord(ch) not in plain[layout]]
+                # A capital is legal when its lowercase letter is on
+                # that layout: shift produces the capital.
+                missing = [ch for ch in text
+                           if ord(ch) not in plain[layout]
+                           and ord(ch.lower()) not in plain[layout]]
                 if missing:
                     raise SystemExit(
                         "zone %d lesson %s %s missing %s" % (
